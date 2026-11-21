@@ -14,6 +14,13 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
   ContextMenu,
   ContextMenuContent,
   ContextMenuItem,
@@ -39,6 +46,9 @@ import {
   Download,
   Upload,
   Play,
+  ChevronDown,
+  FileArchive,
+  FileDown,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -2403,6 +2413,64 @@ const Example = () => {
       });
   }, [withProject, projectId]);
 
+  const handleExportProject = useCallback(
+    async (type: "pdf" | "zip") => {
+      const label = type.toUpperCase();
+      const toastId = toast.loading(`Preparing ${label}…`);
+      try {
+        const res = await fetch(withProject(`/api/project/export?type=${type}`));
+        if (!res.ok) {
+          const data: { error?: string } = await res.json().catch(() => ({}));
+          const message =
+            res.status === 422
+              ? "Couldn't export PDF — fix the compile errors and try again"
+              : data.error || `Failed to export ${label}`;
+          toast.error(message, { id: toastId });
+          return;
+        }
+        const blob = await res.blob();
+        const disposition = res.headers.get("Content-Disposition") ?? "";
+        const filename = disposition.match(/filename="([^"]+)"/)?.[1] ?? `${projectName}.${type}`;
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = filename;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        toast.success(`${label} exported`, { id: toastId });
+      } catch (err) {
+        console.error(`Failed to export ${label}`, err);
+        toast.error(`Failed to export ${label}`, { id: toastId });
+      }
+    },
+    [withProject, projectName],
+  );
+
+  const handleDuplicateProject = useCallback(async () => {
+    const toastId = toast.loading("Duplicating project…");
+    try {
+      const res = await fetch("/api/project/clone", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ projectId }),
+      });
+      const data: { error?: string } = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(data.error || "Failed to duplicate project", { id: toastId });
+        return;
+      }
+      toast.success(`Duplicated "${projectName}"`, {
+        id: toastId,
+        description: "Find the copy in your dashboard.",
+      });
+    } catch (err) {
+      console.error("Failed to duplicate project", err);
+      toast.error("Failed to duplicate project", { id: toastId });
+    }
+  }, [projectId, projectName]);
+
   if (!mounted) return <EditorSkeleton />;
 
   // Shared between the desktop resizable-panel layout and the mobile single-pane
@@ -2870,9 +2938,67 @@ const Example = () => {
             )}
           >
             <div className="border-b px-3 py-2 bg-muted/10 flex items-center justify-between shrink-0">
-              <span className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">
-                Project Files
-              </span>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <button
+                    type="button"
+                    aria-label="Project actions"
+                    className="flex items-center gap-1 -ml-1 px-1 py-0.5 rounded cursor-pointer text-[10px] font-semibold text-muted-foreground hover:text-foreground hover:bg-muted/50 uppercase tracking-wider transition-colors data-[state=open]:bg-muted data-[state=open]:text-foreground"
+                  >
+                    Project Files
+                    <ChevronDown className="size-3 opacity-60" />
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start" className="min-w-[200px]">
+                  <DropdownMenuItem
+                    className="gap-2"
+                    onSelect={() => void handleCreateResourceSubmit(false)}
+                  >
+                    <FilePlus className="size-3.5" />
+                    <span>New File</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    className="gap-2"
+                    onSelect={() => void handleCreateResourceSubmit(true)}
+                  >
+                    <FolderPlus className="size-3.5" />
+                    <span>New Folder</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    className="gap-2"
+                    disabled={isUploading}
+                    onSelect={() => uploadInputRef.current?.click()}
+                  >
+                    <Upload className="size-3.5" />
+                    <span>Upload Files</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    className="gap-2"
+                    onSelect={() => void handleExportProject("pdf")}
+                  >
+                    <FileDown className="size-3.5" />
+                    <span>Export PDF</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    className="gap-2"
+                    onSelect={() => void handleExportProject("zip")}
+                  >
+                    <FileArchive className="size-3.5" />
+                    <span>Export ZIP</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    className="gap-2"
+                    disabled={projectId === "default"}
+                    title={projectId === "default" ? "Save the project to duplicate it" : undefined}
+                    onSelect={() => void handleDuplicateProject()}
+                  >
+                    <Copy className="size-3.5" />
+                    <span>Duplicate Project</span>
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
               <div className="flex gap-1.5 items-center">
                 <button
                   type="button"
