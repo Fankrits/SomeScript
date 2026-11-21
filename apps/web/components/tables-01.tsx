@@ -4,7 +4,7 @@ import { useState } from "react";
 import {
   FileText,
   Calendar,
-  ArrowUpRight,
+  Copy,
   Download,
   FileDown,
   Trash2,
@@ -24,7 +24,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -51,9 +51,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import Link from "next/link";
-import { deleteProject, renameProject } from "@/app/dashboard/actions";
-import { Editable, EditableArea, EditableInput, EditablePreview } from "@/components/ui/editable";
+import { deleteProject, duplicateProject, renameProject } from "@/app/dashboard/actions";
 import { toast } from "sonner";
 
 interface Project {
@@ -82,10 +80,99 @@ const handleRename = async (projectId: string, newName: string) => {
   }
 };
 
+interface ProjectMenuProps {
+  project: Project;
+  pendingAction: { id: string; type: "pdf" | "zip" | "delete" | "duplicate" } | null;
+  onRename: (project: Project) => void;
+  onDuplicate: (project: Project) => void;
+  onDownload: (projectId: string, projectName: string, type: "pdf" | "zip") => void;
+  onDelete: (projectId: string) => void;
+}
+
+function ProjectMenu({
+  project,
+  pendingAction,
+  onRename,
+  onDuplicate,
+  onDownload,
+  onDelete,
+}: ProjectMenuProps) {
+  const isDuplicatePending = pendingAction?.id === project.id && pendingAction.type === "duplicate";
+  const isDeletePending = pendingAction?.id === project.id && pendingAction.type === "delete";
+  const isPdfPending = pendingAction?.id === project.id && pendingAction.type === "pdf";
+  const isZipPending = pendingAction?.id === project.id && pendingAction.type === "zip";
+  const isBusy = !!pendingAction && pendingAction.id === project.id;
+
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          variant="ghost"
+          size="icon"
+          className="h-8 w-8 text-muted-foreground hover:text-foreground"
+        >
+          <MoreVertical className="h-4 w-4" />
+          <span className="sr-only">Project options</span>
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-48">
+        <DropdownMenuItem onClick={() => onRename(project)}>
+          <Pencil className="mr-2 h-4 w-4 text-blue-500" />
+          <span>Rename Project</span>
+        </DropdownMenuItem>
+        <DropdownMenuItem onClick={() => onDuplicate(project)} disabled={isBusy}>
+          {isDuplicatePending ? (
+            <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+          ) : (
+            <Copy className="mr-2 h-4 w-4 text-violet-500" />
+          )}
+          <span>Duplicate Project</span>
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem
+          onClick={() => onDownload(project.id, project.name, "pdf")}
+          disabled={isBusy}
+        >
+          {isPdfPending ? (
+            <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+          ) : (
+            <FileDown className="mr-2 h-4 w-4 text-primary" />
+          )}
+          <span>Download PDF</span>
+        </DropdownMenuItem>
+        <DropdownMenuItem
+          onClick={() => onDownload(project.id, project.name, "zip")}
+          disabled={isBusy}
+        >
+          {isZipPending ? (
+            <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+          ) : (
+            <Download className="mr-2 h-4 w-4 text-emerald-500" />
+          )}
+          <span>Download Source</span>
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem
+          onClick={() => onDelete(project.id)}
+          disabled={isBusy}
+          variant="destructive"
+        >
+          {isDeletePending ? (
+            <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+          ) : (
+            <Trash2 className="mr-2 h-4 w-4" />
+          )}
+          <span>Delete Project</span>
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
 export default function ProjectsTable({ projects, editorUrl }: ProjectsTableProps) {
   const [pendingAction, setPendingAction] = useState<{
     id: string;
-    type: "pdf" | "zip" | "delete";
+    type: "pdf" | "zip" | "delete" | "duplicate";
   } | null>(null);
 
   const [deleteId, setDeleteId] = useState<string | null>(null);
@@ -134,6 +221,28 @@ export default function ProjectsTable({ projects, editorUrl }: ProjectsTableProp
     }
     return 0;
   });
+
+  const openRename = (project: Project) => {
+    setRenameTarget({ id: project.id, name: project.name });
+    setRenameInput(project.name);
+  };
+
+  const handleDuplicate = async (project: Project) => {
+    setPendingAction({ id: project.id, type: "duplicate" });
+    try {
+      const result = await duplicateProject(project.id);
+      if (result?.error) {
+        toast.error(result.error);
+      } else {
+        toast.success("Project duplicated");
+      }
+    } catch (error: any) {
+      console.error(error);
+      toast.error(error.message || "Failed to duplicate project");
+    } finally {
+      setPendingAction(null);
+    }
+  };
 
   const handleDelete = async (projectId: string) => {
     setPendingAction({ id: projectId, type: "delete" });
@@ -190,12 +299,6 @@ export default function ProjectsTable({ projects, editorUrl }: ProjectsTableProp
           </div>
 
           {sortedProjects.map((project) => {
-            const isDeletePending =
-              pendingAction?.id === project.id && pendingAction.type === "delete";
-            const isPdfPending = pendingAction?.id === project.id && pendingAction.type === "pdf";
-            const isZipPending = pendingAction?.id === project.id && pendingAction.type === "zip";
-            const isBusy = !!pendingAction && pendingAction.id === project.id;
-
             return (
               <div
                 key={project.id}
@@ -247,75 +350,15 @@ export default function ProjectsTable({ projects, editorUrl }: ProjectsTableProp
                   onClick={(e) => e.stopPropagation()}
                   className="flex items-center gap-1.5 shrink-0"
                 >
-                  <Link
-                    href={`${editorUrl}/?projectId=${project.id}`}
-                    onClick={() => setOpeningId(project.id)}
-                    className="inline-flex items-center justify-center gap-1 h-8 px-2.5 text-xs font-semibold text-primary-foreground bg-primary hover:bg-primary/90 transition-colors rounded-lg shadow-xs"
-                  >
-                    <span>Open</span>
-                    <ArrowUpRight className="h-3.5 w-3.5" />
-                  </Link>
 
-                  {/* 3-Dot Dropdown Menu */}
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        className="h-8 w-8 text-muted-foreground hover:text-foreground"
-                      >
-                        <MoreVertical className="h-4 w-4" />
-                        <span className="sr-only">Project options</span>
-                      </Button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end" className="w-48">
-                      <DropdownMenuItem
-                        onClick={() => {
-                          setRenameTarget({ id: project.id, name: project.name });
-                          setRenameInput(project.name);
-                        }}
-                      >
-                        <Pencil className="mr-2 h-4 w-4 text-blue-500" />
-                        <span>Rename Project</span>
-                      </DropdownMenuItem>
-                      <DropdownMenuSeparator />
-                      <DropdownMenuItem
-                        onClick={() => handleDownload(project.id, project.name, "pdf")}
-                        disabled={isBusy}
-                      >
-                        {isPdfPending ? (
-                          <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                        ) : (
-                          <FileDown className="mr-2 h-4 w-4 text-primary" />
-                        )}
-                        <span>Download PDF</span>
-                      </DropdownMenuItem>
-                      <DropdownMenuItem
-                        onClick={() => handleDownload(project.id, project.name, "zip")}
-                        disabled={isBusy}
-                      >
-                        {isZipPending ? (
-                          <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                        ) : (
-                          <Download className="mr-2 h-4 w-4 text-emerald-500" />
-                        )}
-                        <span>Download Source</span>
-                      </DropdownMenuItem>
-                      <DropdownMenuSeparator />
-                      <DropdownMenuItem
-                        onClick={() => setDeleteId(project.id)}
-                        disabled={isBusy}
-                        variant="destructive"
-                      >
-                        {isDeletePending ? (
-                          <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                        ) : (
-                          <Trash2 className="mr-2 h-4 w-4" />
-                        )}
-                        <span>Delete Project</span>
-                      </DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
+                  <ProjectMenu
+                    project={project}
+                    pendingAction={pendingAction}
+                    onRename={openRename}
+                    onDuplicate={handleDuplicate}
+                    onDownload={handleDownload}
+                    onDelete={setDeleteId}
+                  />
                 </div>
               </div>
             );
@@ -357,14 +400,6 @@ export default function ProjectsTable({ projects, editorUrl }: ProjectsTableProp
               </TableHeader>
               <TableBody className="divide-y divide-border text-sm text-foreground">
                 {sortedProjects.map((project) => {
-                  const isDeletePending =
-                    pendingAction?.id === project.id && pendingAction.type === "delete";
-                  const isPdfPending =
-                    pendingAction?.id === project.id && pendingAction.type === "pdf";
-                  const isZipPending =
-                    pendingAction?.id === project.id && pendingAction.type === "zip";
-                  const isBusy = !!pendingAction && pendingAction.id === project.id;
-
                   return (
                     <TableRow
                       key={project.id}
@@ -382,23 +417,7 @@ export default function ProjectsTable({ projects, editorUrl }: ProjectsTableProp
                             <FileText className="h-4 w-4" />
                           )}
                         </div>
-                        <Editable
-                          defaultValue={project.name}
-                          onSubmit={(val) => handleRename(project.id, val)}
-                          autosize
-                          className="flex flex-col items-start justify-start min-w-0 text-left gap-0"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          <EditableArea className="flex items-center justify-start text-left">
-                            <EditablePreview asChild>
-                              <div className="flex items-center justify-start gap-1.5 cursor-pointer group/preview select-none max-w-[240px] px-1.5 py-0.5 rounded border border-transparent text-left">
-                                <span className="truncate text-left">{project.name}</span>
-                                <Pencil className="h-3.5 w-3.5 text-muted-foreground opacity-0 group-hover/preview:opacity-100 transition-opacity shrink-0" />
-                              </div>
-                            </EditablePreview>
-                            <EditableInput className="bg-background border border-primary px-1.5 py-0.5 rounded text-sm max-w-[240px] focus:outline-none focus:ring-1 focus:ring-primary text-left" />
-                          </EditableArea>
-                        </Editable>
+                        <span className="truncate max-w-[280px]">{project.name}</span>
                       </TableCell>
                       <TableCell className="px-6 py-4 text-muted-foreground font-light">
                         <span className="inline-flex items-center gap-1.5">
@@ -421,76 +440,15 @@ export default function ProjectsTable({ projects, editorUrl }: ProjectsTableProp
                         onClick={(e) => e.stopPropagation()}
                         className="px-6 py-4 text-right"
                       >
-                        <div className="flex items-center justify-end gap-1.5">
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <Link
-                                href={`${editorUrl}/?projectId=${project.id}`}
-                                onClick={() => setOpeningId(project.id)}
-                                className="inline-flex items-center justify-center h-8 w-8 text-xs font-semibold text-primary hover:text-primary-foreground hover:bg-primary transition-colors bg-secondary/50 rounded-lg border border-border"
-                              >
-                                <ArrowUpRight className="h-4 w-4" />
-                              </Link>
-                            </TooltipTrigger>
-                            <TooltipContent>Open Editor</TooltipContent>
-                          </Tooltip>
-
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <Button
-                                variant="outline"
-                                size="icon"
-                                className="h-8 w-8"
-                                onClick={() => handleDownload(project.id, project.name, "pdf")}
-                                disabled={isBusy}
-                              >
-                                {isPdfPending ? (
-                                  <Loader2 className="h-4 w-4 animate-spin" />
-                                ) : (
-                                  <FileDown className="h-4 w-4" />
-                                )}
-                              </Button>
-                            </TooltipTrigger>
-                            <TooltipContent>Download PDF</TooltipContent>
-                          </Tooltip>
-
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <Button
-                                variant="outline"
-                                size="icon"
-                                className="h-8 w-8"
-                                onClick={() => handleDownload(project.id, project.name, "zip")}
-                                disabled={isBusy}
-                              >
-                                {isZipPending ? (
-                                  <Loader2 className="h-4 w-4 animate-spin" />
-                                ) : (
-                                  <Download className="h-4 w-4" />
-                                )}
-                              </Button>
-                            </TooltipTrigger>
-                            <TooltipContent>Download Source (ZIP)</TooltipContent>
-                          </Tooltip>
-
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <Button
-                                variant="outline"
-                                size="icon"
-                                className="text-destructive hover:bg-destructive h-8 w-8 hover:text-white"
-                                onClick={() => setDeleteId(project.id)}
-                                disabled={isBusy}
-                              >
-                                {isDeletePending ? (
-                                  <Loader2 className="h-4 w-4 animate-spin" />
-                                ) : (
-                                  <Trash2 className="h-4 w-4" />
-                                )}
-                              </Button>
-                            </TooltipTrigger>
-                            <TooltipContent>Delete Project</TooltipContent>
-                          </Tooltip>
+                        <div className="flex items-center justify-end gap-2">
+                          <ProjectMenu
+                            project={project}
+                            pendingAction={pendingAction}
+                            onRename={openRename}
+                            onDuplicate={handleDuplicate}
+                            onDownload={handleDownload}
+                            onDelete={setDeleteId}
+                          />
                         </div>
                       </TableCell>
                     </TableRow>
