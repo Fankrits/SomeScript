@@ -168,7 +168,7 @@ function HitlCard({ args }: { args: ToolCardArgs }) {
 
   const handleAnswer = (optionId: string) => {
     setSubmitted(true);
-    agent.respond([{ requestId: inputRequest.requestId, optionId }]).catch((e: unknown) => {
+    agent.respond([{ interactionId: inputRequest.requestId, optionId }]).catch((e: unknown) => {
       // `respond()` rejects outright when a turn is already in flight, and that
       // throw happens before the store's own try/catch — so unlike a network or
       // session failure it never becomes `agent.error` and never reaches the
@@ -181,7 +181,7 @@ function HitlCard({ args }: { args: ToolCardArgs }) {
       // reports the part settled, whatever this local flag says.
       setSubmitted(false);
       logEveError("hitl:respond-failed", {
-        requestId: inputRequest.requestId,
+        interactionId: inputRequest.requestId,
         optionId,
         error: e instanceof Error ? e.message : String(e),
       });

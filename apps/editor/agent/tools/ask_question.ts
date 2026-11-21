@@ -5,4 +5,4 @@ import { askQuestion } from "eve/tools/ask_question";
 // components/assistant-ui/eve-tool-calls.tsx) would point at a tool that doesn't
 // exist. The card reads the stream's `input.requested` payload, not this tool's
 // input schema, so nothing client-side depends on the tool's own shape.
-export default askQuestion();
+export default askQuestion;

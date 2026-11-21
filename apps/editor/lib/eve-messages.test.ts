@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { defaultMessageReducer } from "eve/client";
-import type { MessageStreamEvent } from "eve/client";
+import { SessionStore } from "eve/client";
+import type { SessionStreamEvent } from "eve/client";
 import { filterOrphanedMessages } from "./eve-messages";
 import type { EveMessage, EveMessagePart } from "eve/react";
 
@@ -60,13 +60,15 @@ function reasoning(stepIndex: number, body: string): EveMessagePart {
 }
 
 /** Three read-file calls at one stepIndex is routine; only runs are deduped. */
-function tool(toolCallId: string): EveMessagePart {
+function tool(callId: string): EveMessagePart {
   return {
-    type: "dynamic-tool",
-    toolName: "read-file",
-    toolCallId,
+    type: "tool",
+    kind: "tool",
+    name: "read-file",
+    label: "read-file",
+    callId,
     stepIndex: 1,
-    state: "output-available",
+    state: "completed",
     input: {},
     output: "…",
   };
@@ -130,88 +132,118 @@ test("keeps tool parts that repeat within one step", () => {
  * answered one is no longer the last.
  */
 function projectHitlExchange() {
-  const reducer = defaultMessageReducer();
   const parked = [
-    { type: "turn.started", data: { sequence: 0, turnId: "turn_0" } },
     {
-      type: "message.received",
-      // eve stamps `meta` on every persisted event, and the reducer keys the user
-      // message off `meta.id` (stable across replay) rather than the turn id.
-      meta: { at: "2026-01-01T00:00:00.000Z", id: "evt_0" },
-      data: { message: "make the intro shorter", sequence: 0, turnId: "turn_0" },
+      meta: { at: "2026-01-01T00:00:00.000Z", position: { line: 0, index: 0 } },
+      type: "session.started",
+      data: {},
     },
-    { type: "step.started", data: { modelId: "m", sequence: 0, stepIndex: 0, turnId: "turn_0" } },
     {
-      type: "message.completed",
+      meta: { at: "2026-01-01T00:00:00.001Z", position: { line: 1, index: 0 } },
+      type: "delivery.consumed",
       data: {
-        finishReason: "tool-calls",
-        message: "I can trim it two ways.",
-        sequence: 0,
-        stepIndex: 0,
+        deliveryId: "del_0",
         turnId: "turn_0",
+        parts: [{ type: "text", text: "make the intro shorter" }],
       },
     },
     {
-      type: "input.requested",
-      data: {
-        requests: [
-          {
-            requestId: "req_1",
-            kind: "question",
-            prompt: "Which one?",
-            options: [
-              { id: "a", label: "Tighten" },
-              { id: "b", label: "Rewrite" },
-            ],
-            action: {
-              kind: "tool-call",
-              callId: "call_1",
-              toolName: "ask_question",
-              input: { prompt: "Which one?" },
-            },
-          },
-        ],
-        sequence: 0,
-        stepIndex: 0,
-        turnId: "turn_0",
-      },
+      meta: { at: "2026-01-01T00:00:00.002Z", position: { line: 2, index: 0 } },
+      type: "turn.started",
+      data: { turnId: "turn_0", cause: { deliveryId: "del_0" }, follows: null },
     },
-    { type: "turn.completed", data: { sequence: 0, turnId: "turn_0" } },
-    { type: "session.waiting", data: {} },
-  ] as unknown as MessageStreamEvent[];
-
-  // The answer itself is a client-side projection event: it never appears in
-  // `agent.events`, which is why a reload shows the message the UI just lost.
-  const answer = {
-    type: "client.input.responded",
-    data: { createdAt: 0, responses: [{ requestId: "req_1", optionId: "a" }] },
-  } as unknown as MessageStreamEvent;
-
-  const resumed = [
-    { type: "turn.started", data: { sequence: 1, turnId: "turn_1" } },
-    { type: "step.started", data: { modelId: "m", sequence: 1, stepIndex: 0, turnId: "turn_1" } },
     {
-      type: "message.appended",
+      meta: { at: "2026-01-01T00:00:00.003Z", position: { line: 3, index: 0 } },
+      type: "model.requested",
+      data: { runId: "run_0", owner: { turnId: "turn_0" } },
+    },
+    {
+      meta: { at: "2026-01-01T00:00:00.004Z", position: { line: 4, index: 0 } },
+      type: "content.completed",
       data: {
-        messageDelta: "Tightening it now.",
-        messageSoFar: "Tightening it now.",
-        sequence: 1,
-        stepIndex: 0,
-        turnId: "turn_1",
+        partId: "part_0",
+        runId: "run_0",
+        kind: "text",
+        value: "I can trim it two ways.",
+        phase: "reply",
       },
     },
-  ] as unknown as MessageStreamEvent[];
+    {
+      meta: { at: "2026-01-01T00:00:00.005Z", position: { line: 5, index: 0 } },
+      type: "call.requested",
+      data: {
+        callId: "call_1",
+        owner: { runId: "run_0" },
+        capability: { kind: "tool", name: "ask_question" },
+        input: { prompt: "Which one?" },
+      },
+    },
+    {
+      meta: { at: "2026-01-01T00:00:00.006Z", position: { line: 6, index: 0 } },
+      type: "interaction.opened",
+      data: {
+        interactionId: "req_1",
+        subject: { callId: "call_1" },
+        request: {
+          kind: "question",
+          prompt: "Which one?",
+          options: [
+            { id: "a", label: "Tighten" },
+            { id: "b", label: "Rewrite" },
+          ],
+        },
+      },
+    },
+    {
+      meta: { at: "2026-01-01T00:00:00.007Z", position: { line: 7, index: 0 } },
+      type: "turn.paused",
+      data: { turnId: "turn_0", awaiting: [{ interactionId: "req_1" }] },
+    },
+    {
+      meta: { at: "2026-01-01T00:00:00.008Z", position: { line: 8, index: 0 } },
+      type: "interaction.settled",
+      data: {
+        interactionId: "req_1",
+        outcome: "answered",
+        answer: { interactionId: "req_1", optionId: "a" },
+      },
+    },
+    {
+      meta: { at: "2026-01-01T00:00:00.009Z", position: { line: 9, index: 0 } },
+      type: "turn.settled",
+      data: { turnId: "turn_0", outcome: "completed" },
+    },
+    {
+      meta: { at: "2026-01-01T00:00:00.010Z", position: { line: 10, index: 0 } },
+      type: "turn.started",
+      data: { turnId: "turn_1", cause: { deliveryId: "del_1" }, follows: "turn_0" },
+    },
+    {
+      meta: { at: "2026-01-01T00:00:00.011Z", position: { line: 11, index: 0 } },
+      type: "model.requested",
+      data: { runId: "run_1", owner: { turnId: "turn_1" } },
+    },
+    {
+      meta: { at: "2026-01-01T00:00:00.012Z", position: { line: 12, index: 0 } },
+      type: "content.completed",
+      data: {
+        partId: "part_1",
+        runId: "run_1",
+        kind: "text",
+        value: "Tightening it now.",
+        phase: "reply",
+      },
+    },
+  ] as unknown as SessionStreamEvent[];
 
-  let data = reducer.initial();
-  for (const event of [...parked, answer, ...resumed]) data = reducer.reduce(data, event);
-  return { events: [...parked, ...resumed], messages: data.messages as EveMessage[] };
+  const store = new SessionStore({ initialEvents: parked });
+  return { events: store.snapshot.events, messages: store.snapshot.messages as EveMessage[] };
 }
 
 test("keeps the answered turn's reply when a HITL question resumes into a new turn", () => {
   const { events, messages } = projectHitlExchange();
 
   expect(filterOrphanedMessages(messages, events).map((m) => m.id)).toEqual([
-    "evt_0:user",
     "turn_0:assistant",
     "turn_1:assistant",
   ]);

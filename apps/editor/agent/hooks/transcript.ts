@@ -112,33 +112,20 @@ export function clip(value: unknown, content: boolean, depth = 0): unknown {
  * matter. Their finalized counterparts (`message.completed`,
  * `reasoning.completed`, `action.result`) carry the same content once.
  */
-const SKIP = new Set(["message.appended", "reasoning.appended", "action.partial"]);
+const SKIP = new Set(["content.delta", "call.input", "call.progress"]);
 
 export default defineHook({
   events: {
-    /**
-     * Wildcard rather than a list of typed handlers, so an event eve adds later
-     * is captured without a code change here. Everything except SKIP passes
-     * through the same clip: `message.received` carries the user's text (still
-     * bearing the `[mode: …]`/`[projectId: …]` markers the client injects, which
-     * makes this a free audit of what was actually requested), `message.completed`
-     * carries the reply, `actions.requested`/`action.result` carry the AI-edit
-     * trail, `step.completed` carries usage, and the failure events carry the
-     * `{ code, message, details }` where a relayed provider error such as
-     * "Error in input stream" actually lives.
-     */
     "*"(event, ctx) {
-      // A thrown hook is not contained: eve surfaces it as `turn.failed`, and one
-      // that throws on a failure-cascade event escalates to `session.failed`.
-      // Logging that can break the chat it exists to diagnose is worse than no
-      // logging, so nothing in here is allowed to propagate.
+      // A thrown hook is not contained: eve surfaces it as a failure, so
+      // nothing in here is allowed to propagate.
       try {
         if (SKIP.has(event.type)) return;
         console.info(
           JSON.stringify({
             tag: "eve.transcript",
-            at: event.meta?.at,
-            id: event.meta?.id,
+            at: new Date().toISOString(),
+            scope: "scope" in event ? event.scope : undefined,
             session: ctx.session.id,
             channel: ctx.channel.kind,
             type: event.type,

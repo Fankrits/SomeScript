@@ -4,11 +4,11 @@ import React from "react";
 import { Loader2 } from "lucide-react";
 import { DEFAULT_MODE, isEveMode, type EveMode } from "@/lib/eve-modes";
 import { fetchThreadSnapshot, type ThreadSnapshot } from "@/lib/eve-threads-client";
-import type { MessageStreamEvent, ClientSessionState } from "eve/client";
+import type { SessionStreamEvent, ClientSessionState } from "eve/client";
 import { ModelModeContext } from "@/components/chat/model-mode-context";
 import { ChatThread } from "@/components/chat/chat-thread";
 
-type EveThreadSnapshot = ThreadSnapshot<MessageStreamEvent, ClientSessionState>;
+type EveThreadSnapshot = ThreadSnapshot<SessionStreamEvent, ClientSessionState>;
 
 const MODE_STORAGE_KEY = "eve-model-mode";
 
@@ -51,7 +51,7 @@ export function EveThread({
   React.useEffect(() => {
     let cancelled = false;
     setSnapshot("loading");
-    fetchThreadSnapshot<MessageStreamEvent, ClientSessionState>(projectId, threadId)
+    fetchThreadSnapshot<SessionStreamEvent, ClientSessionState>(projectId, threadId)
       .then((s) => {
         if (!cancelled) setSnapshot(s);
       })

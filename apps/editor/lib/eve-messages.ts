@@ -1,5 +1,5 @@
 import type { EveMessage, EveMessagePart } from "eve/react";
-import type { MessageStreamEvent } from "eve/client";
+import type { SessionStreamEvent } from "eve/client";
 
 /**
  * Kept apart from the runtime hook because the ordering bug it fixes is
@@ -33,14 +33,10 @@ import type { MessageStreamEvent } from "eve/client";
  */
 export function filterOrphanedMessages(
   all: readonly EveMessage[],
-  events: readonly MessageStreamEvent[] = [],
+  events: readonly SessionStreamEvent[] = [],
 ): EveMessage[] {
   const settled = new Set(
-    events.flatMap((e) =>
-      e.type === "turn.completed" || e.type === "turn.failed" || e.type === "turn.cancelled"
-        ? [e.data.turnId]
-        : [],
-    ),
+    events.flatMap((e) => (e.type === "turn.settled" ? [e.data.turnId] : [])),
   );
   const lastUserIdx = all.findLastIndex((m) => m.role === "user");
   const lastAssistantIdx = all.findLastIndex((m) => m.role === "assistant");

@@ -4,9 +4,11 @@ import { modeFromMessages, primaryModelFor } from "../model-config";
 /** Same `[projectId: …]` marker onNew injects; see hooks/use-eve-runtime.ts. */
 const PROJECT_ID_RE = /\[projectId:\s*([^\]]+)\]/i;
 
-function projectIdFromMessages(messages: readonly { role: string; content: unknown }[]) {
+function projectIdFromMessages(messages: readonly unknown[]) {
   for (let i = messages.length - 1; i >= 0; i--) {
-    const message = messages[i];
+    const raw = messages[i];
+    if (!raw || typeof raw !== "object") continue;
+    const message = raw as { role?: unknown; content?: unknown };
     if (message.role !== "user") continue;
     const text = typeof message.content === "string" ? message.content : "";
     const hit = PROJECT_ID_RE.exec(text);

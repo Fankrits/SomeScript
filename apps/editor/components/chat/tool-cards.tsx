@@ -289,7 +289,7 @@ export function HitlCard({ part }: { part: ToolPart }) {
     if (!agent) return;
     setSubmitted(true);
     if (label) setSelectedAnswer(label);
-    agent.respond([{ requestId: inputRequest.requestId, optionId }]).catch(() => {
+    agent.respond([{ interactionId: inputRequest.requestId, optionId }]).catch(() => {
       setSubmitted(false);
       setSelectedAnswer(null);
       toast.error("Failed to submit response");

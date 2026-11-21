@@ -1,7 +1,7 @@
 "use client";
 
 import * as Sentry from "@sentry/nextjs";
-import type { MessageStreamEvent } from "eve/client";
+import type { SessionStreamEvent } from "eve/client";
 
 /**
  * Diagnostics for the Eve chat.
@@ -203,147 +203,117 @@ function rememberTool(callId: string, toolName: string) {
  * carries the whole message so far, so logging it would both flood the console
  * and defeat the point of collapsing those events everywhere else.
  */
-export function logEveEvent(event: MessageStreamEvent) {
+export function logEveEvent(event: SessionStreamEvent) {
   switch (event.type) {
-    // The three that currently vanish. `details` is where a relayed provider
-    // error actually lives, so it is logged whole rather than summarized.
-    case "session.failed":
-    case "turn.failed":
-    case "step.failed": {
-      const data = event.data as FailureData;
-      record("error", event.type, {
-        code: data.code,
-        message: data.message,
-        details: data.details,
+    case "session.ended": {
+      const { outcome, error, cause } = event.data;
+      record(outcome === "failed" ? "error" : "info", event.type, {
+        outcome,
+        cause,
+        ...(error ? { code: error.code, message: error.message } : {}),
       });
       return;
     }
 
-    // `info`, not `debug`: Firefox hides console.debug unless the Debug level is
-    // switched on, and a turn skeleton nobody can see defeats the point. These
-    // are 1–2 per turn, so they cost nothing. The genuinely chatty records
-    // (per-tool results, reasoning) stay on debug and are still recoverable
-    // from eveDiagnostics(), which keeps every level regardless.
+    case "turn.settled": {
+      const { turnId, outcome, error, cause } = event.data;
+      record(outcome === "failed" ? "error" : "info", event.type, {
+        turnId,
+        outcome,
+        cause,
+        ...(error ? { code: error.code, message: error.message } : {}),
+      });
+      return;
+    }
+
+    case "model.settled": {
+      const { runId, outcome, finishReason, error } = event.data;
+      record(outcome === "failed" ? "error" : "info", event.type, {
+        runId,
+        outcome,
+        finishReason,
+        ...(error ? { code: error.code, message: error.message } : {}),
+      });
+      return;
+    }
+
+    case "model.retried":
+      record("warn", "step:retried", {
+        runId: event.data.runId,
+        attempt: event.data.attempt,
+        error: event.data.error,
+      });
+      return;
+
     case "turn.started":
-    case "turn.completed":
-    case "turn.cancelled":
-    case "session.waiting":
-    case "session.completed":
-      // session.completed carries no `data` at all, unlike its siblings.
-      record("info", event.type, "data" in event ? event.data : undefined);
+    case "turn.paused":
+    case "context.started":
+    case "context.settled":
+    case "task.started":
+    case "task.ended":
+    case "interaction.opened":
+    case "interaction.settled":
+      record("info", event.type, summarize(event.data));
       return;
 
-    // Answers "why did it forget?" — and, with the composer meter, whether the
-    // configured context window is being respected.
-    case "compaction.requested":
-    case "compaction.completed":
-      record("info", event.type, event.data);
-      return;
-
-    // Also info: `finishReason` is the tell for the runaway-repetition case
-    // ("length"), and usage is what the context meter charts.
-    case "step.completed": {
-      const data = event.data as { usage?: unknown; finishReason?: unknown; stepIndex?: number };
-      record("info", "step.completed", {
-        stepIndex: data.stepIndex,
-        finishReason: data.finishReason,
-        usage: data.usage,
+    case "usage.recorded":
+      record("info", "usage.recorded", {
+        kind: event.data.kind,
+        owner: event.data.owner,
+        usage: event.data.usage,
       });
       return;
-    }
 
-    // Which model actually served the session — the one place it is reported.
     case "session.started":
       record("info", "session.started", summarize(event.data));
       return;
 
-    // What the model decided to do. This is the "AI edit" record: write-file,
-    // delete-file and move all arrive here with their target path.
-    case "actions.requested": {
-      const { actions, stepIndex, turnId } = event.data;
-      for (const action of actions) {
-        const toolName = "toolName" in action ? action.toolName : action.kind;
-        rememberTool(action.callId, toolName);
-        record("info", "tool:requested", {
-          tool: toolName,
-          kind: action.kind,
-          callId: action.callId,
-          stepIndex,
-          turnId,
-          input: summarize("input" in action ? action.input : undefined),
+    case "call.requested": {
+      const { callId, capability, input } = event.data;
+      rememberTool(callId, capability.name);
+      record("info", "tool:requested", {
+        tool: capability.name,
+        kind: capability.kind,
+        callId,
+        input: summarize(input),
+      });
+      return;
+    }
+
+    case "call.settled": {
+      const { callId, outcome, output, error } = event.data;
+      const tool = toolNames.get(callId) ?? "unknown";
+      const failed = outcome === "failed" || outcome === "rejected";
+      record(failed ? "warn" : "debug", failed ? "tool:failed" : "tool:result", {
+        tool,
+        callId,
+        status: outcome,
+        ...(failed ? { error: summarize(error) } : { output: summarize(output) }),
+      });
+      return;
+    }
+
+    case "content.completed": {
+      const { kind, partId, phase, value } = event.data;
+      if (kind === "reasoning") {
+        record("debug", "reasoning.completed", {
+          partId,
+          chars: typeof value === "string" ? value.length : 0,
+        });
+      } else {
+        record("info", "content.completed", {
+          kind,
+          partId,
+          phase,
+          chars: typeof value === "string" ? value.length : 0,
+          text: typeof value === "string" ? clipText(value) : undefined,
         });
       }
       return;
     }
 
-    // Every result, not just failures: a turn that ends in silence is usually a
-    // tool that returned something the model choked on, and you cannot see that
-    // from the failures alone.
-    case "action.result": {
-      const data = event.data as {
-        status?: string;
-        error?: unknown;
-        result?: { callId?: string; output?: unknown };
-      };
-      const callId = data.result?.callId ?? "";
-      const tool = toolNames.get(callId) ?? "unknown";
-      const failed = data.status === "failed";
-      record(failed ? "warn" : "debug", failed ? "tool:failed" : "tool:result", {
-        tool,
-        callId,
-        status: data.status,
-        ...(failed ? { error: summarize(data.error) } : { output: summarize(data.result?.output) }),
-      });
-      return;
-    }
-
-    // Did a reply actually land, what did it say, and how did the model stop?
-    // A `finishReason` of "length" is the signature of the runaway-repetition
-    // case. `text` is the assistant side of "what was actually in the chat" —
-    // its counterpart is the `send` entry logged from use-eve-runtime.
-    case "message.completed": {
-      const { finishReason, message, stepIndex, turnId } = event.data;
-      record("info", "message.completed", {
-        stepIndex,
-        turnId,
-        finishReason,
-        chars: message?.length ?? 0,
-        text: clipText(message),
-      });
-      return;
-    }
-
-    case "reasoning.completed":
-      record("debug", "reasoning.completed", {
-        stepIndex: event.data.stepIndex,
-        chars: event.data.reasoning?.length ?? 0,
-      });
-      return;
-
-    case "message.received":
-      record("debug", "message.received", {
-        turnId: event.data.turnId,
-        parts: event.data.parts?.length ?? 0,
-      });
-      return;
-
-    // The turn is parked on the user, not broken — the difference between
-    // "waiting for you" and "hung" in a report.
-    case "input.requested":
-      record("info", "input.requested", summarize(event.data.requests));
-      return;
-
-    case "agent.started":
-    case "task.started":
-    case "task.settled":
-      record("info", event.type, summarize(event.data));
-      return;
-
-    case "authorization.required":
-    case "authorization.completed":
-    case "context.cleared":
-    case "result.completed":
-      record("info", event.type, summarize(event.data));
+    case "delivery.consumed":
+      record("debug", "delivery.consumed", summarize(event.data));
       return;
 
     default:

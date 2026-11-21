@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useEveAgent, type EveMessage, type EveMessagePart } from "eve/react";
 import { useAuth } from "@clerk/nextjs";
-import type { MessageStreamEvent, ClientSessionState } from "eve/client";
+import type { SessionStreamEvent, ClientSessionState } from "eve/client";
 import * as Sentry from "@sentry/nextjs";
 
 import type { EveMode } from "@/lib/eve-modes";
@@ -47,7 +47,7 @@ function buildContextMarker(
 
 const STALL_TIMEOUT_MS = 60_000;
 
-const compactEvents = (events: readonly MessageStreamEvent[]) =>
+const compactEvents = (events: readonly SessionStreamEvent[]) =>
   capOversizedPayloads(stripEventFileData(collapseAppendedRuns(events)));
 
 function recordStepUsage(mode: EveMode, usage: { costUsd?: number; outputTokens: number }) {
@@ -110,7 +110,7 @@ export function useWebChat(opts: {
   projectId: string;
   mode: EveMode;
   openFile?: string | null;
-  initialData: ThreadSnapshot<MessageStreamEvent, ClientSessionState> | null;
+  initialData: ThreadSnapshot<SessionStreamEvent, ClientSessionState> | null;
   onTitleChange: (title: string) => void;
 }): UseWebChat {
   const { threadId, projectId, mode, openFile, initialData, onTitleChange } = opts;
@@ -169,49 +169,57 @@ export function useWebChat(opts: {
     onEvent: (event) => {
       logEveEvent(event);
 
-      if (event.type === "turn.failed" || event.type === "session.failed") {
+      if (
+        (event.type === "turn.settled" || event.type === "session.ended") &&
+        event.data.outcome === "failed"
+      ) {
         turnIdRef.current = null;
         compactingRef.current = false;
         failureFromEventRef.current = true;
-        const { code, message } = event.data;
+        const code = event.data.error?.code;
+        const message = event.data.error?.message;
         setSendError(
           `The assistant stopped: ${message || "the model stream failed"}${code ? ` (${code})` : ""}`,
         );
-        setCanContinue(event.type === "turn.failed");
+        setCanContinue(event.type === "turn.settled");
         return;
       }
 
       if (event.type === "turn.started") turnIdRef.current = event.data.turnId;
-      else if (event.type === "turn.completed" || event.type === "turn.cancelled") {
+      else if (event.type === "turn.settled" || event.type === "session.ended") {
         turnIdRef.current = null;
         compactingRef.current = false;
-      } else if (event.type === "compaction.requested") {
+      } else if (event.type === "context.started" && event.data.kind === "compaction") {
         compactingRef.current = true;
-      } else if (event.type === "compaction.completed") {
+      } else if (event.type === "context.settled" && event.data.kind === "compaction") {
         compactingRef.current = false;
-      } else if (event.type === "step.completed") {
-        const stepKey = `${event.data.turnId}:${event.data.stepIndex}`;
-        const isRetry = seenSteps.current.has(stepKey);
-        seenSteps.current.add(stepKey);
-
+      } else if (event.type === "model.retried") {
+        logEveWarn("step:retried", {
+          runId: event.data.runId,
+          attempt: event.data.attempt,
+          error: event.data.error,
+        });
+      } else if (event.type === "usage.recorded") {
         const usage = event.data.usage;
-        if (isRetry) {
-          logEveWarn("step:retried", {
-            turnId: event.data.turnId,
-            stepIndex: event.data.stepIndex,
-            sequence: event.data.sequence,
-            finishReason: event.data.finishReason,
-            inputTokens: usage?.inputTokens,
-            outputTokens: usage?.outputTokens,
-          });
-        } else if (usage?.outputTokens) {
+        const ownerKey =
+          event.data.owner && "runId" in event.data.owner
+            ? event.data.owner.runId
+            : event.data.owner && "callId" in event.data.owner
+              ? event.data.owner.callId
+              : event.data.owner && "changeId" in event.data.owner
+                ? event.data.owner.changeId
+                : null;
+        const isRetry = ownerKey ? seenSteps.current.has(ownerKey) : false;
+        if (ownerKey) seenSteps.current.add(ownerKey);
+
+        if (!isRetry && usage.outputTokens) {
           recordStepUsage(sentModeRef.current, {
             costUsd: usage.costUsd,
             outputTokens: usage.outputTokens,
           });
         }
 
-        if (usage?.inputTokens === undefined) return;
+        if (usage.inputTokens === undefined) return;
         setContextUsage((prev) => ({
           inputTokens: usage.inputTokens ?? 0,
           outputTokens: usage.outputTokens ?? 0,
@@ -235,12 +243,12 @@ export function useWebChat(opts: {
   const agentRef = useRef(agent);
   agentRef.current = agent;
 
-  const isBusy = (agent.status === "submitted" || agent.status === "streaming") && !canContinue;
+  const isBusy = (agent.status === "busy" || agent.status === "resuming") && !canContinue;
   const isPending = isBusy || isSending;
 
   const visibleMessages = useMemo(
-    () => filterOrphanedMessages(agent.data.messages as EveMessage[], agent.events),
-    [agent.data.messages, agent.events],
+    () => filterOrphanedMessages(agent.messages, agent.events),
+    [agent.messages, agent.events],
   );
 
   const convertEvePart = useCallback(
@@ -254,27 +262,46 @@ export function useWebChat(opts: {
         return { type: "reasoning", text: part.text };
       }
 
-      if (part.type === "dynamic-tool") {
+      if (part.type === "tool") {
         const isTerminal =
-          part.state === "output-available" ||
-          part.state === "output-error" ||
-          part.state === "output-denied";
+          part.state === "completed" ||
+          part.state === "failed" ||
+          part.state === "rejected" ||
+          part.state === "cancelled";
         const isApproval =
-          part.state === "approval-requested" ||
-          part.state === "approval-responded" ||
-          (!isTerminal &&
-            (part.toolName === "ask_question" || Boolean(part.toolMetadata?.eve?.inputRequest)));
-        const isSubagent = part.toolMetadata?.eve?.kind === "subagent-call";
-        const displayToolName = isApproval
-          ? "__hitl__"
-          : isSubagent
-            ? "__subagent__"
-            : part.toolName;
-        const status = part.state === "output-error" ? "error" : isTerminal ? "done" : "running";
+          part.state === "approval" ||
+          (!isTerminal && (part.name === "ask_question" || Boolean(part.interaction)));
+        const isSubagent = part.kind === "agent";
+        const displayToolName = isApproval ? "__hitl__" : isSubagent ? "__subagent__" : part.name;
+        const status =
+          part.state === "failed" || part.state === "rejected"
+            ? "error"
+            : isTerminal
+              ? "done"
+              : "running";
+
+        const req = part.interaction?.request;
+        const inputRequest: ToolPart["inputRequest"] | undefined = part.interaction
+          ? {
+              requestId: part.interaction.interactionId,
+              prompt: req?.prompt ?? "",
+              display:
+                req?.display === "confirmation" ||
+                req?.display === "select" ||
+                req?.display === "text"
+                  ? req.display
+                  : undefined,
+              options: req?.options?.map((o) => ({
+                id: o.id,
+                label: o.label,
+                description: o.description,
+              })),
+            }
+          : undefined;
 
         return {
           type: "tool",
-          id: part.toolCallId,
+          id: part.callId,
           name: displayToolName,
           args: (part.input as Record<string, unknown>) ?? {},
           status,
@@ -285,33 +312,62 @@ export function useWebChat(opts: {
               : part.output
                 ? JSON.stringify(part.output)
                 : undefined,
-          inputRequest:
-            (part.toolMetadata?.eve?.inputRequest as ToolPart["inputRequest"]) ?? undefined,
-          error:
-            "errorText" in part && typeof part.errorText === "string" ? part.errorText : undefined,
+          inputRequest,
+          error: part.error?.message,
         };
       }
 
-      if (part.type === "authorization") {
-        return {
-          type: "tool",
-          id: `auth-${messageId}-${index}`,
-          name: "__oauth__",
-          args: {
-            name: part.name,
-            displayName: part.displayName,
-            description: part.description,
-            authorization: part.authorization,
-            state: part.state,
-          },
-          status: part.state === "required" ? "running" : "done",
-          result:
-            "outcome" in part
+      if (part.type === "interaction") {
+        if (part.request.kind === "sign-in") {
+          const signIn = part.request.signIn;
+          return {
+            type: "tool",
+            id: `auth-${messageId}-${index}`,
+            name: "__oauth__",
+            args: {
+              name: signIn?.name ?? "",
+              displayName: signIn?.displayName,
+              description: part.request.prompt,
+              authorization: signIn
+                ? {
+                    userCode: signIn.userCode,
+                    url: signIn.url,
+                    instructions: signIn.instructions,
+                  }
+                : undefined,
+              state: part.status === "open" ? "required" : "completed",
+            },
+            status: part.status === "open" ? "running" : "done",
+            result: part.outcome
               ? ({
-                  ok: part.outcome !== "failed" && part.outcome !== "timed-out",
+                  ok: part.outcome === "accepted",
                   outcome: part.outcome,
                 } as ToolResult)
               : undefined,
+          };
+        }
+
+        return {
+          type: "tool",
+          id: `interaction-${part.interactionId}`,
+          name: "__hitl__",
+          args: {},
+          status: part.status === "open" ? "running" : "done",
+          inputRequest: {
+            requestId: part.interactionId,
+            prompt: part.request.prompt,
+            display:
+              part.request.display === "confirmation" ||
+              part.request.display === "select" ||
+              part.request.display === "text"
+                ? part.request.display
+                : undefined,
+            options: part.request.options?.map((o) => ({
+              id: o.id,
+              label: o.label,
+              description: o.description,
+            })),
+          },
         };
       }
 
@@ -427,17 +483,17 @@ export function useWebChat(opts: {
   }, [agent]);
 
   const isAwaitingTool = useMemo(() => {
-    const msgs = agent.data.messages as EveMessage[] | undefined;
-    const last = msgs?.at(-1);
+    const last = agent.messages.at(-1);
     if (last?.role !== "assistant") return false;
     return last.parts.some((part) =>
-      part.type === "dynamic-tool"
-        ? part.state !== "output-available" &&
-          part.state !== "output-error" &&
-          part.state !== "output-denied"
-        : part.type === "authorization" && part.state === "required",
+      part.type === "tool"
+        ? part.state !== "completed" &&
+          part.state !== "failed" &&
+          part.state !== "rejected" &&
+          part.state !== "cancelled"
+        : part.type === "interaction" && part.status === "open",
     );
-  }, [agent.data.messages]);
+  }, [agent.messages]);
 
   useEffect(() => {
     if (!isBusy || isAwaitingTool || compactingRef.current) return;
@@ -619,21 +675,20 @@ export function useWebChat(opts: {
   // First user message thread title
   useEffect(() => {
     if (titleWrittenRef.current) return;
-    const firstUserMessage = agent.data?.messages?.find((m) => m.role === "user");
-    const firstPart = firstUserMessage?.parts?.find(
-      (p: { type: string; text?: string }) => p.type === "text",
+    const firstUserMessage = agent.messages.find((m) => m.role === "user");
+    const firstPart = firstUserMessage?.parts.find(
+      (p): p is Extract<EveMessagePart, { type: "text" }> => p.type === "text",
     );
-    if (!firstPart || !("text" in firstPart) || !firstPart.text) return;
+    if (!firstPart?.text) return;
     const cleanText = firstPart.text.replace(MARKER_PREFIX, "").trim();
     if (!cleanText) return;
 
     titleWrittenRef.current = true;
     onTitleChange(cleanText.length > 25 ? cleanText.substring(0, 22) + "..." : cleanText);
-  }, [threadId, projectId, agent.data?.messages, onTitleChange]);
+  }, [threadId, projectId, agent.messages, onTitleChange]);
 
   // Completed tool call listeners and workspace dispatch
   useEffect(() => {
-    if (!agent.data?.messages) return;
     const replaying = !toolsHydrated.current;
     toolsHydrated.current = true;
 
@@ -642,14 +697,14 @@ export function useWebChat(opts: {
     let compileStarted = false;
     let compiled: CompiledEventDetail | null = null;
 
-    for (const msg of agent.data.messages) {
-      if (msg.role === "assistant" && msg.parts) {
+    for (const msg of agent.messages) {
+      if (msg.role === "assistant") {
         for (const part of msg.parts) {
-          if (part.type === "dynamic-tool" && part.state === "output-available") {
-            const toolCallId = part.toolCallId;
+          if (part.type === "tool" && part.state === "completed") {
+            const toolCallId = part.callId;
             if (!completedToolCalls.current.has(toolCallId)) {
               completedToolCalls.current.add(toolCallId);
-              const name = part.toolName;
+              const name = part.name;
               if (
                 name === "write_file" ||
                 name === "write-file" ||
@@ -672,31 +727,30 @@ export function useWebChat(opts: {
       }
     }
 
-    for (const msg of agent.data.messages) {
-      if (msg.role !== "assistant" || !msg.parts) continue;
+    for (const msg of agent.messages) {
+      if (msg.role !== "assistant") continue;
       for (const part of msg.parts) {
-        if (part.type !== "dynamic-tool" || part.toolName !== COMPILE_TOOL_NAME) continue;
+        if (part.type !== "tool" || part.name !== COMPILE_TOOL_NAME) continue;
 
         const isSettled =
-          part.state === "output-available" ||
-          part.state === "output-error" ||
-          part.state === "output-denied";
+          part.state === "completed" ||
+          part.state === "failed" ||
+          part.state === "rejected" ||
+          part.state === "cancelled";
 
         if (!isSettled) {
-          if (!compileStartedCalls.current.has(part.toolCallId)) {
-            compileStartedCalls.current.add(part.toolCallId);
+          if (!compileStartedCalls.current.has(part.callId)) {
+            compileStartedCalls.current.add(part.callId);
             compileStarted = true;
           }
           continue;
         }
 
-        if (compileSettledCalls.current.has(part.toolCallId)) continue;
-        compileSettledCalls.current.add(part.toolCallId);
+        if (compileSettledCalls.current.has(part.callId)) continue;
+        compileSettledCalls.current.add(part.callId);
 
         const output =
-          part.state === "output-available"
-            ? (part.output as CompileToolOutput | undefined)
-            : undefined;
+          part.state === "completed" ? (part.output as CompileToolOutput | undefined) : undefined;
 
         compiled =
           output && !output.error
@@ -732,10 +786,10 @@ export function useWebChat(opts: {
         new CustomEvent<CompiledEventDetail>("somescript:compiled", { detail: compiled }),
       );
     }
-  }, [agent.data?.messages]);
+  }, [agent.messages]);
 
   useEffect(() => {
-    if (agent.status === "ready") {
+    if (agent.status === "idle") {
       window.dispatchEvent(new CustomEvent("somescript:refresh-workspace"));
     }
   }, [agent.status]);
