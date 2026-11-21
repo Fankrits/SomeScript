@@ -17,8 +17,11 @@ services:
     image: rustfs/rustfs:latest
     container_name: latex_editor_rustfs
     ports:
-      - "9000:9000" # S3 API port
-      - "9001:9001" # Web Console/Dashboard
+      # Host ports default to 9100/9101 (not 9000/9001) so they don't collide with
+      # other local stacks (e.g. Medusa/MinIO use 9000). Container-internal port stays
+      # 9000, so service-to-service URLs (http://rustfs:9000) are unaffected.
+      - "${RUSTFS_S3_PORT:-9100}:9000" # S3 API port
+      - "${RUSTFS_CONSOLE_PORT:-9101}:9001" # Web Console/Dashboard
     environment:
       - RUSTFS_ACCESS_KEY=minioadmin
       - RUSTFS_SECRET_KEY=minioadmin
