@@ -229,6 +229,61 @@ export async function renameProject(
   revalidatePath("/dashboard");
 }
 
+/**
+ * Duplicates a project: inserts a new project row, then has the editor service
+ * copy the source's files (plus main-file settings and tasks) into it.
+ */
+export async function duplicateProject(projectId: string): Promise<{ error: string } | void> {
+  const { userId, orgId } = await auth();
+
+  if (!userId) {
+    return { error: "Unauthorized" };
+  }
+
+  const workspaceId = orgId || userId;
+
+  const source = await db.query.projects.findFirst({
+    where: and(
+      eq(projects.id, projectId),
+      eq(projects.workspaceId, workspaceId),
+      isNull(projects.deletedAt),
+    ),
+  });
+  if (!source) return { error: "Project not found" };
+
+  try {
+    await assertWorkspaceActive(workspaceId);
+    await assertProjectLimit(workspaceId);
+  } catch (error: any) {
+    return { error: error.message || "Failed to duplicate project" };
+  }
+
+  const [copy] = await db
+    .insert(projects)
+    .values({ name: `${source.name} (copy)`, workspaceId })
+    .returning();
+
+  if (!copy) return { error: "Failed to create project record" };
+
+  try {
+    const res = await editorFetch("/api/project/duplicate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sourceProjectId: source.id, projectId: copy.id }),
+    });
+    if (!res.ok) {
+      throw new Error(`Copy failed: ${await res.text().catch(() => "")}`);
+    }
+  } catch (error: any) {
+    console.error("[duplicateProject] failed", error);
+    // Removes any partially copied files as well as the row (a bare db.delete would orphan them).
+    await hardDeleteProject(copy.id);
+    return { error: "Failed to duplicate project" };
+  }
+
+  revalidatePath("/dashboard");
+}
+
 /** Moves a project to the trash. Files are kept until it's purged. */
 export async function deleteProject(projectId: string): Promise<{ error: string } | void> {
   const { userId, orgId } = await auth();

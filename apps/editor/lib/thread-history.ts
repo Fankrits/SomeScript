@@ -12,9 +12,9 @@
 // is persisted, so state the current client cannot replay is discarded.
 // (Was left at "eve-0.26" across the 0.31 upgrade, which changed the session
 // state type — those blobs were being replayed into the new reducer.)
-export const HISTORY_VERSION = "eve-0.31";
+export const HISTORY_VERSION = "eve-1.3";
 
-const APPENDED_TYPES = new Set(["message.appended", "reasoning.appended"]);
+const APPENDED_TYPES = new Set(["message.appended", "reasoning.appended", "content.delta"]);
 
 /**
  * Collapses eve's streaming text runs down to their final event.

@@ -7,6 +7,11 @@ import { expect, test } from "./fixtures";
 const row = (page: import("@playwright/test").Page, text: string) =>
   page.locator("main tr").filter({ hasText: text });
 
+/** Opens a project row's options menu, the same menu the web dashboard's rows have. */
+const openMenu = async (page: import("@playwright/test").Page, project: string) => {
+  await page.getByRole("button", { name: `Project options for ${project}` }).click();
+};
+
 let n = 0;
 const name = (p: string) => `${p} ${Date.now().toString(36)}${n++}`;
 
@@ -70,7 +75,8 @@ test("renames a project (its folder too)", async ({ page, request, api }) => {
   const renamed = name("New name");
   await request.post("/api/projects", { data: { name: project, template: "blank" } });
   await page.goto("/dashboard");
-  await page.getByRole("button", { name: `Rename ${project}` }).click();
+  await openMenu(page, project);
+  await page.getByRole("menuitem", { name: "Rename Project" }).click();
   await page.getByLabel("Project name").fill(renamed);
   await page.getByRole("button", { name: "Rename", exact: true }).click();
   await expect(row(page, renamed)).toBeVisible();
@@ -89,7 +95,8 @@ test("exports a project as a ZIP and imports that ZIP as a new project", async (
 
   await page.goto("/dashboard");
   const download = page.waitForEvent("download");
-  await page.getByRole("link", { name: `Export ${project} as ZIP` }).click();
+  await openMenu(page, project);
+  await page.getByRole("menuitem", { name: "Download Source" }).click();
   const file = await download;
   // WebKit turns spaces in a suggested filename into underscores; Chromium keeps them.
   expect(file.suggestedFilename().replaceAll("_", " ")).toBe(`${project}.zip`);
@@ -114,12 +121,30 @@ test("downloads a compiled PDF of a project", async ({ page, request }) => {
 
   await page.goto("/dashboard");
   const download = page.waitForEvent("download");
-  await page.getByRole("button", { name: `Download PDF of ${project}` }).click();
+  await openMenu(page, project);
+  await page.getByRole("menuitem", { name: "Download PDF" }).click();
   const file = await download;
   expect(file.suggestedFilename().replaceAll("_", " ")).toBe(`${project}.pdf`);
   const path = await file.path();
   expect(path).toBeTruthy();
   expect(readFileSync(path!, "utf8").startsWith("%PDF")).toBe(true);
+});
+
+test("duplicates a project from its options menu", async ({ page, request, api }) => {
+  const project = name("Copy me");
+  await request.post("/api/projects", { data: { name: project, template: "blank" } });
+  await api.writeFile(project, "chapters/one.tex", "\\section{One}\n");
+
+  await page.goto("/dashboard");
+  await openMenu(page, project);
+  await page.getByRole("menuitem", { name: "Duplicate Project" }).click();
+
+  const copy = `${project} (copy)`;
+  await expect(row(page, copy)).toBeVisible();
+  // The copy's name contains the original's, so exclude it to find the original's own row.
+  await expect(row(page, project).filter({ hasNotText: "(copy)" })).toHaveCount(1);
+  expect(await api.files(copy, "chapters/one.tex")).toContain("\\section{One}");
+  expect(await api.files(copy, "main.tex")).toContain("\\documentclass");
 });
 
 test("surfaces a compile error when downloading a PDF that fails to compile", async ({
@@ -132,7 +157,8 @@ test("surfaces a compile error when downloading a PDF that fails to compile", as
   await api.writeFile(project, "main.tex", "FAKE_TEX_ERROR");
 
   await page.goto("/dashboard");
-  await page.getByRole("button", { name: `Download PDF of ${project}` }).click();
+  await openMenu(page, project);
+  await page.getByRole("menuitem", { name: "Download PDF" }).click();
 
   await expect(page.getByText(/Couldn't make the PDF/)).toBeVisible();
 });
@@ -148,7 +174,8 @@ test("moves a project to the trash, restores it, and deletes another one for goo
     await request.post("/api/projects", { data: { name: p, template: "blank" } });
 
   await page.goto("/dashboard");
-  await page.getByRole("button", { name: `Move ${keep} to trash` }).click();
+  await openMenu(page, keep);
+  await page.getByRole("menuitem", { name: "Delete Project" }).click();
   await expect(row(page, keep)).toHaveCount(0);
 
   await page.getByRole("button", { name: /Trash/ }).click();
@@ -159,7 +186,8 @@ test("moves a project to the trash, restores it, and deletes another one for goo
   expect(await api.files(keep, "main.tex")).toContain("\\documentclass");
 
   // Permanent deletion asks first.
-  await page.getByRole("button", { name: `Move ${doomed} to trash` }).click();
+  await openMenu(page, doomed);
+  await page.getByRole("menuitem", { name: "Delete Project" }).click();
   await page.getByRole("button", { name: /Trash/ }).click();
   await row(page, doomed).getByRole("button", { name: "Delete forever" }).click();
   await expect(page.getByRole("alertdialog")).toContainText(`Delete “${doomed}” forever?`);

@@ -15,8 +15,8 @@ use axum::{
 use serde_json::{Map, Value, json};
 use std::{collections::HashMap, time::SystemTime};
 
-const TASKS_PATH: &str = ".somescript/tasks.json";
-const SETTINGS_PATH: &str = ".somescript/project-settings.json";
+pub(super) const TASKS_PATH: &str = ".somescript/tasks.json";
+pub(super) const SETTINGS_PATH: &str = ".somescript/project-settings.json";
 /// The cloud editor keys prefs by Clerk user id; the desktop app has exactly one user.
 const PREFS_PATH: &str = ".somescript/editor-prefs/local.json";
 

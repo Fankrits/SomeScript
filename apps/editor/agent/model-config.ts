@@ -125,15 +125,17 @@ export function contextWindowFor(mode: EveMode): number | undefined {
 // `ctx.session.auth`, never from `ctx.messages`, which is why this gap exists.)
 const MODE_RE = /\[mode:\s*(lite|pro|expert)\]/i;
 
-export function modeFromMessages(messages: readonly { role: string; content: unknown }[]): EveMode {
+export function modeFromMessages(messages: readonly unknown[]): EveMode {
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i];
-    if (m.role !== "user") continue;
+    if (!m || typeof m !== "object") continue;
+    const msg = m as { role?: unknown; content?: unknown };
+    if (msg.role !== "user") continue;
     const text =
-      typeof m.content === "string"
-        ? m.content
-        : Array.isArray(m.content)
-          ? m.content
+      typeof msg.content === "string"
+        ? msg.content
+        : Array.isArray(msg.content)
+          ? msg.content
               .map((p: unknown) =>
                 p && typeof p === "object" && (p as { type?: string }).type === "text"
                   ? ((p as { text?: string }).text ?? "")

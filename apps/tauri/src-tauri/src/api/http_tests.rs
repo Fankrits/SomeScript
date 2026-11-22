@@ -1639,3 +1639,146 @@ mod ai_routes {
         assert_eq!(r.status, StatusCode::NOT_FOUND);
     }
 }
+
+#[tokio::test]
+async fn project_export_serves_the_editors_zip_and_pdf_contract() {
+    let h = harness();
+    std::fs::write(h.file("main.tex"), "\\documentclass{article}").unwrap();
+    std::fs::write(h.file("notes.txt"), "hi").unwrap();
+
+    let r = h.get("/api/project/export?projectId=p1&type=zip").await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(r.headers[header::CONTENT_TYPE], "application/zip");
+    let disposition = r.headers[header::CONTENT_DISPOSITION]
+        .to_str()
+        .unwrap()
+        .to_owned();
+    assert!(disposition.contains("filename=\"p1_"), "{disposition}");
+    assert!(disposition.contains(".zip\""), "{disposition}");
+    let archive = zip::ZipArchive::new(std::io::Cursor::new(r.body)).unwrap();
+    let names: Vec<String> = archive
+        .file_names()
+        .filter_map(Result::ok)
+        .map(|n| n.into_owned())
+        .collect();
+    assert!(names.contains(&"notes.txt".to_owned()), "{names:?}");
+    assert!(names.contains(&"main.tex".to_owned()), "{names:?}");
+
+    // No LaTeX toolchain in the test harness, so the build fails: the editor gets a 422 carrying
+    // the log, which is what its toast is written for.
+    let r = h.get("/api/project/export?projectId=p1&type=pdf").await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(r.json()["error"].is_string());
+
+    std::fs::remove_file(h.file("main.tex")).unwrap();
+    assert_eq!(
+        h.get("/api/project/export?projectId=p1&type=pdf")
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        h.get("/api/project/export?projectId=p1&type=tar")
+            .await
+            .status,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        h.get("/api/project/export?projectId=..%2Fx&type=zip")
+            .await
+            .status,
+        StatusCode::BAD_REQUEST
+    );
+}
+
+#[tokio::test]
+async fn project_clone_copies_the_work_and_leaves_build_output_and_per_user_state_behind() {
+    let h = harness();
+    let files = [
+        ("main.tex", "\\documentclass{article}"),
+        ("chapters/a.tex", "A"),
+        (
+            ".somescript/project-settings.json",
+            "{\"main\":\"main.tex\"}",
+        ),
+        (".somescript/tasks.json", "[]"),
+        (".somescript/chat/index.json", "{}"),
+        (".somescript/editor-prefs/local.json", "{}"),
+        (".preview-cache/main.pdf", "%PDF"),
+        ("node_modules/pkg/index.js", "x"),
+    ];
+    for (rel, body) in files {
+        let path = h.file(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, body).unwrap();
+    }
+
+    let r = h
+        .post("/api/project/clone", json!({ "projectId": "p1" }))
+        .await;
+    assert_eq!(r.status, StatusCode::OK);
+    let copy_id = r.json()["id"].as_str().unwrap().to_owned();
+    assert_eq!(copy_id, "p1 (copy)");
+    let copy = h.root.path().join(&copy_id);
+
+    assert_eq!(
+        std::fs::read_to_string(copy.join("chapters/a.tex")).unwrap(),
+        "A"
+    );
+    assert_eq!(
+        std::fs::read_to_string(copy.join(".somescript/project-settings.json")).unwrap(),
+        "{\"main\":\"main.tex\"}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(copy.join(".somescript/tasks.json")).unwrap(),
+        "[]"
+    );
+    for gone in [
+        ".preview-cache",
+        "node_modules",
+        ".somescript/chat",
+        ".somescript/editor-prefs",
+    ] {
+        assert!(!copy.join(gone).exists(), "{gone} must not be duplicated");
+    }
+    assert!(
+        h.file(".preview-cache/main.pdf").is_file(),
+        "the source is untouched"
+    );
+
+    let listed = h.get("/api/projects").await.json();
+    assert!(
+        listed["projects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["id"] == copy_id)
+    );
+
+    // A second duplicate gets its own folder rather than overwriting the first.
+    let again = h
+        .post("/api/project/clone", json!({ "projectId": "p1" }))
+        .await
+        .json()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_ne!(again, copy_id);
+
+    assert_eq!(
+        h.post("/api/project/clone", json!({ "projectId": "missing" }))
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        h.post("/api/project/clone", json!({ "projectId": "../evil" }))
+            .await
+            .status,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        h.post("/api/project/clone", json!({})).await.status,
+        StatusCode::BAD_REQUEST
+    );
+}

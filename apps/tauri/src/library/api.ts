@@ -57,6 +57,9 @@ export const createProject = (name: string, template: string) =>
 export const renameProject = (id: string, name: string) =>
   post<{ id: string }>("/api/projects/rename", { id, name }).then((r) => r.id);
 export const trashProject = (id: string) => post<unknown>("/api/projects/delete", { id });
+/** Copies a project into `<name> (copy)`; the same route the editor's Project Files menu uses. */
+export const duplicateProject = (id: string) =>
+  post<{ id: string }>("/api/project/clone", { projectId: id }).then((r) => r.id);
 export const restoreProject = (id: string) =>
   post<{ id: string }>("/api/trash/restore", { id }).then((r) => r.id);
 export const purgeProject = (id: string) => post<unknown>("/api/trash/purge", { id });

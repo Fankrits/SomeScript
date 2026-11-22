@@ -23,7 +23,7 @@ import {
   X,
 } from "lucide-react";
 import { toast } from "sonner";
-import type { MessageStreamEvent, ClientSessionState } from "eve/client";
+import type { SessionStreamEvent, ClientSessionState } from "eve/client";
 
 import {
   Conversation,
@@ -97,7 +97,7 @@ export function ChatThread(props: {
   projectId: string;
   mode: EveMode;
   openFile?: string | null;
-  initialData: ThreadSnapshot<MessageStreamEvent, ClientSessionState> | null;
+  initialData: ThreadSnapshot<SessionStreamEvent, ClientSessionState> | null;
   onTitleChange: (title: string) => void;
 }) {
   const chat = useWebChat(props);

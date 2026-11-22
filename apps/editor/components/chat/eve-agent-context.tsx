@@ -1,15 +1,14 @@
 "use client";
 
 import React, { createContext, useContext } from "react";
-import type { UseEveAgentHelpers, EveMessageData } from "eve/react";
+import type { UseEveAgentReturn } from "eve/react";
 
 /**
- * Provides direct access to the Eve agent's `send` method inside deeply nested
- * components such as the __hitl__ tool card, without prop-drilling through
+ * Provides direct access to the Eve agent's `send`/`respond` methods inside deeply
+ * nested components such as the __hitl__ tool card, without prop-drilling through
  * assistant-ui's ToolCallMessagePartComponent props.
  */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-export const EveAgentContext = createContext<UseEveAgentHelpers<any> | null>(null);
+export const EveAgentContext = createContext<UseEveAgentReturn | null>(null);
 
 export function useEveAgentCtx() {
   const agent = useContext(EveAgentContext);

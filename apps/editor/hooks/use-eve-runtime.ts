@@ -25,7 +25,7 @@ import {
 } from "@/lib/attachment-blocks";
 import type { EveMode } from "@/lib/eve-modes";
 import { filterOrphanedMessages } from "@/lib/eve-messages";
-import type { MessageStreamEvent, ClientSessionState } from "eve/client";
+import type { SessionStreamEvent, ClientSessionState } from "eve/client";
 import { collapseAppendedRuns, capOversizedPayloads } from "@/lib/thread-history";
 import { saveThreadSnapshot, type ThreadSnapshot } from "@/lib/eve-threads-client";
 import { notifyCreditsUpdated } from "@/hooks/use-credit-status";
@@ -106,7 +106,7 @@ const STALL_TIMEOUT_MS = 60_000;
  * collapsing reducer inside eve. A reload starts small again, since the fetched
  * snapshot replays the collapsed log.
  */
-const compactEvents = (events: readonly MessageStreamEvent[]) =>
+const compactEvents = (events: readonly SessionStreamEvent[]) =>
   capOversizedPayloads(stripEventFileData(collapseAppendedRuns(events)));
 
 // assistant-ui only ships Simple adapters for images and text. PDFs get the
@@ -222,7 +222,7 @@ export function useEveRuntime(
   projectId: string,
   mode: EveMode,
   openFile: string | null | undefined,
-  initialData: ThreadSnapshot<MessageStreamEvent, ClientSessionState> | null,
+  initialData: ThreadSnapshot<SessionStreamEvent, ClientSessionState> | null,
   onTitleChange: (title: string) => void,
 ) {
   const completedToolCalls = useRef<Set<string>>(new Set());
@@ -401,109 +401,64 @@ export function useEveRuntime(
     onEvent: (event) => {
       logEveEvent(event);
 
-      // eve's reducer handles `turn.failed` with `return state` and the client
-      // store only turns `session.failed` into agent.error — so a failed turn
-      // otherwise produces an assistant message with no parts, which renders as
-      // nothing at all. The reply just never arrives and the composer
-      // re-enables, which is the "AI not responding" report: users re-send into
-      // the silence, leaving a run of user bubbles with no answers between them.
-      //
-      // Surfaced with the upstream code attached, since the message is relayed
-      // verbatim from the gateway/provider and is the only clue about cause.
-      // Continue is offered for a *turn* failure but not a session one:
-      // `session.failed` is the terminal session-level variant, and sending to a
-      // terminal session id fails instead of reopening it, so the button would
-      // reliably re-error.
-      if (event.type === "turn.failed" || event.type === "session.failed") {
+      if (
+        (event.type === "turn.settled" || event.type === "session.ended") &&
+        event.data.outcome === "failed"
+      ) {
         turnIdRef.current = null;
         compactingRef.current = false;
         // Claim this failure before eve's store re-reports it through onError.
         failureFromEventRef.current = true;
-        const { code, message } = event.data;
+        const code = event.data.error?.code;
+        const message = event.data.error?.message;
         setSendError(
           `The assistant stopped: ${message || "the model stream failed"}${code ? ` (${code})` : ""}`,
         );
-        setCanContinue(event.type === "turn.failed");
+        setCanContinue(event.type === "turn.settled");
         return;
       }
 
       if (event.type === "turn.started") turnIdRef.current = event.data.turnId;
-      else if (event.type === "turn.completed" || event.type === "turn.cancelled") {
+      else if (event.type === "turn.settled" || event.type === "session.ended") {
         turnIdRef.current = null;
         compactingRef.current = false;
-      } else if (event.type === "compaction.requested") {
+      } else if (event.type === "context.started" && event.data.kind === "compaction") {
         // Opens a summarization model call over the whole context that emits
         // nothing until its checkpoint lands — exactly the shape the stall
         // watchdog is built to kill, so it has to stand down for it.
         compactingRef.current = true;
-      } else if (event.type === "compaction.completed") {
+      } else if (event.type === "context.settled" && event.data.kind === "compaction") {
         compactingRef.current = false;
-      } else if (event.type === "step.completed") {
-        // eve re-runs a step in place after a transient model-call failure
-        // (runModelCallWithRetries in harness/tool-loop.js — 3 attempts, 500ms
-        // then 1s), discarding the first attempt and emitting nothing to say
-        // so: no step.failed, and step.started is suppressed on retries. A
-        // repeated stepIndex within a turn is the only client-visible trace it
-        // leaves. It costs a wasted model call, re-executes tools that already
-        // ran, and is the mechanism behind duplicated replies (see
-        // dropRetriedRuns in lib/eve-messages.ts).
-        //
-        // Warn, not error: eve absorbs this and the turn carries on, so it is
-        // evidence rather than an incident — at error level it opened a Sentry
-        // issue and printed a red console error for a failure that had already
-        // healed, which is exactly the noise that sends you chasing the wrong
-        // thing. A retry that does *not* recover surfaces as step.failed /
-        // turn.failed, which are still errors.
-        //
-        // Note which failures reach here: classifyModelCallError (0.38.3,
-        // harness/model-call-error.js) only routes `retry` through the retry
-        // loop — an isRetryable error, a transient-tagged one, or HTTP
-        // 408/409/429/5xx. An empty model response is `recoverable`, not
-        // `retry`, so it parks the session for the user instead of re-running.
-        const stepKey = `${event.data.turnId}:${event.data.stepIndex}`;
-        const isRetry = seenSteps.current.has(stepKey);
-        seenSteps.current.add(stepKey);
-
+      } else if (event.type === "model.retried") {
+        logEveWarn("step:retried", {
+          runId: event.data.runId,
+          attempt: event.data.attempt,
+          error: event.data.error,
+        });
+      } else if (event.type === "usage.recorded") {
         const usage = event.data.usage;
-        if (isRetry) {
-          logEveWarn("step:retried", {
-            turnId: event.data.turnId,
-            stepIndex: event.data.stepIndex,
-            // The discriminator when reading one of these back: a genuine
-            // re-emission carries a new `sequence`, whereas the same sequence
-            // twice would mean a duplicate delivery got past the store's
-            // dedupe and this is a false positive, not a real retry.
-            sequence: event.data.sequence,
-            finishReason: event.data.finishReason,
-            // Identical input tokens across attempts confirm the discarded
-            // attempt's output never entered the conversation.
-            inputTokens: usage?.inputTokens,
-            outputTokens: usage?.outputTokens,
-          });
-        } else if (usage?.outputTokens) {
-          // Billed from here rather than from an effect over `agent.events`,
-          // which also carries the replayed history and so re-charged the whole
-          // saved thread on every reload, thread switch and mode switch — at
-          // whatever mode was selected *now*. eve's dedupe makes onEvent
-          // exactly-once for new events, which is the guarantee that
-          // bookkeeping was reimplementing.
-          //
-          // The retry branch is deliberately not billed: only one of the two
-          // attempts reaches the conversation.
+        const ownerKey =
+          event.data.owner && "runId" in event.data.owner
+            ? event.data.owner.runId
+            : event.data.owner && "callId" in event.data.owner
+              ? event.data.owner.callId
+              : event.data.owner && "changeId" in event.data.owner
+                ? event.data.owner.changeId
+                : null;
+        const isRetry = ownerKey ? seenSteps.current.has(ownerKey) : false;
+        if (ownerKey) seenSteps.current.add(ownerKey);
+
+        if (!isRetry && usage.outputTokens) {
           recordStepUsage(sentModeRef.current, {
             costUsd: usage.costUsd,
             outputTokens: usage.outputTokens,
           });
         }
 
-        if (usage?.inputTokens === undefined) return;
+        if (usage.inputTokens === undefined) return;
         setContextUsage((prev) => ({
-          // Replaced, not summed: this is the size of the context as of the
-          // latest call, and it *drops* after eve compacts — which is the whole
-          // signal the meter exists to show.
           inputTokens: usage.inputTokens ?? 0,
           outputTokens: usage.outputTokens ?? 0,
-          // Cost is the opposite: a running total for the session.
           costUsd: (prev?.costUsd ?? 0) + (usage.costUsd ?? 0),
         }));
       }
@@ -548,68 +503,92 @@ export function useEveRuntime(
       return { type: "reasoning" as const, text: part.text };
     }
 
-    // 3. Dynamic tool calls — covers all Eve harness tools, HITL, subagents.
+    // 3. Tool calls — covers all Eve harness tools, HITL, subagents.
     //    The toolName is overridden so EveToolCalls can dispatch to the right card.
-    if (part.type === "dynamic-tool") {
-      // Eve *merges* toolMetadata forward on every update, so `inputRequest`
-      // survives long after the prompt was answered and the tool ran. Routing
-      // on its presence alone therefore sent settled calls back to the
-      // approval card: the real tool result never rendered, and the card
-      // re-offered live buttons for a dead requestId (HitlCard's in-session
-      // `submitted` flag hid that until a reload or a mode switch remounted
-      // the thread). Terminal states are results, not prompts.
+    if (part.type === "tool") {
       const isTerminal =
-        part.state === "output-available" ||
-        part.state === "output-error" ||
-        part.state === "output-denied";
-      // HITL: either explicit approval states, or the tool itself is ask_question,
-      // or an inputRequest object has already been populated by Eve.
+        part.state === "completed" ||
+        part.state === "failed" ||
+        part.state === "rejected" ||
+        part.state === "cancelled";
       const isApproval =
-        part.state === "approval-requested" ||
-        part.state === "approval-responded" ||
-        (!isTerminal &&
-          (part.toolName === "ask_question" || Boolean(part.toolMetadata?.eve?.inputRequest)));
-      const isSubagent = part.toolMetadata?.eve?.kind === "subagent-call";
+        part.state === "approval" ||
+        (!isTerminal && (part.name === "ask_question" || Boolean(part.interaction)));
+      const isSubagent = part.kind === "agent";
 
       // Resolved display toolName for our custom card registry
-      const displayToolName = isApproval ? "__hitl__" : isSubagent ? "__subagent__" : part.toolName;
+      const displayToolName = isApproval ? "__hitl__" : isSubagent ? "__subagent__" : part.name;
+      const req = part.interaction?.request;
+      const inputRequest =
+        isApproval && part.interaction
+          ? {
+              requestId: part.interaction.interactionId,
+              prompt: req?.prompt ?? "",
+              display: req?.display,
+              allowFreeform: req?.allowFreeform,
+              options: req?.options,
+            }
+          : undefined;
 
       return {
         type: "tool-call" as const,
-        toolCallId: part.toolCallId,
+        toolCallId: part.callId,
         toolName: displayToolName,
         args: {
-          // Raw input for display
           input: part.input,
-          // Keep original tool name available inside the card
-          toolName: part.toolName,
-          toolMetadata: part.toolMetadata,
+          toolName: part.name,
           state: part.state,
-          // HITL input request — carries requestId, prompt, options
-          inputRequest: isApproval ? part.toolMetadata?.eve?.inputRequest : undefined,
-          errorText: "errorText" in part ? part.errorText : undefined,
+          inputRequest,
+          errorText: part.error?.message,
         },
         result: "output" in part ? part.output : undefined,
-        isError: part.state === "output-error",
+        isError: part.state === "failed" || part.state === "rejected",
       } as unknown as ThreadMessageLike["content"][number];
     }
 
-    // 4. OAuth/connection authorization
-    if (part.type === "authorization") {
+    // 4. Interaction parts (OAuth sign-in or standalone HITL prompt)
+    if (part.type === "interaction") {
+      if (part.request.kind === "sign-in") {
+        const signIn = part.request.signIn;
+        return {
+          type: "tool-call" as const,
+          toolCallId: `auth-${messageId}-${index}`,
+          toolName: "__oauth__",
+          args: {
+            name: signIn?.name ?? "",
+            displayName: signIn?.displayName,
+            description: part.request.prompt,
+            authorization: signIn
+              ? {
+                  userCode: signIn.userCode,
+                  url: signIn.url,
+                  instructions: signIn.instructions,
+                }
+              : undefined,
+            state: part.status === "open" ? "required" : "completed",
+            outcome: part.outcome,
+          },
+          result: part.outcome,
+          isError: part.outcome === "failed" || part.outcome === "expired",
+        } as unknown as ThreadMessageLike["content"][number];
+      }
+
       return {
         type: "tool-call" as const,
-        toolCallId: `auth-${messageId}-${index}`,
-        toolName: "__oauth__",
+        toolCallId: `interaction-${part.interactionId}`,
+        toolName: "__hitl__",
         args: {
-          name: part.name,
-          displayName: part.displayName,
-          description: part.description,
-          authorization: part.authorization,
-          state: part.state,
-          outcome: "outcome" in part ? part.outcome : undefined,
+          inputRequest: {
+            requestId: part.interactionId,
+            prompt: part.request.prompt,
+            display: part.request.display,
+            allowFreeform: part.request.allowFreeform,
+            options: part.request.options,
+          },
+          state: part.status,
         },
-        result: "outcome" in part ? part.outcome : undefined,
-        isError: "outcome" in part && (part.outcome === "failed" || part.outcome === "timed-out"),
+        result: part.answer,
+        isError: part.outcome === "failed" || part.outcome === "expired",
       } as unknown as ThreadMessageLike["content"][number];
     }
 
@@ -806,7 +785,7 @@ export function useEveRuntime(
     [agent, projectId],
   );
 
-  const isBusy = (agent.status === "submitted" || agent.status === "streaming") && !canContinue;
+  const isBusy = (agent.status === "busy" || agent.status === "resuming") && !canContinue;
   // agent.status only turns busy once eve accepts the turn, so the pre-send
   // async work in onNew has to be folded in here — otherwise the composer is
   // both cleared and idle-looking while that runs. Also gates isDisabled, so a
@@ -825,8 +804,8 @@ export function useEveRuntime(
   // that would otherwise render as a duplicated question with a stray
   // assistant reply sandwiched above the resend.
   const visibleMessages = useMemo(
-    () => filterOrphanedMessages(agent.data.messages as EveMessage[], agent.events),
-    [agent.data.messages, agent.events],
+    () => filterOrphanedMessages(agent.messages, agent.events),
+    [agent.messages, agent.events],
   );
 
   // Giving up on the current turn, from anywhere.
@@ -893,17 +872,17 @@ export function useEveRuntime(
   // the watchdog stays disarmed. That is why onCancel above had to be fixed
   // first — Stop is the escape hatch for that case.
   const isAwaitingTool = useMemo(() => {
-    const messages = agent.data.messages as EveMessage[] | undefined;
-    const last = messages?.at(-1);
+    const last = agent.messages.at(-1);
     if (last?.role !== "assistant") return false;
     return last.parts.some((part) =>
-      part.type === "dynamic-tool"
-        ? part.state !== "output-available" &&
-          part.state !== "output-error" &&
-          part.state !== "output-denied"
-        : part.type === "authorization" && part.state === "required",
+      part.type === "tool"
+        ? part.state !== "completed" &&
+          part.state !== "failed" &&
+          part.state !== "rejected" &&
+          part.state !== "cancelled"
+        : part.type === "interaction" && part.status === "open",
     );
-  }, [agent.data.messages]);
+  }, [agent.messages]);
 
   // Backstop for the stalled-stream bug described at STALL_TIMEOUT_MS: if a turn
   // goes quiet for that long with no tool or prompt to explain it, abandon it and
@@ -1002,11 +981,11 @@ export function useEveRuntime(
   // this effect just reports the candidate title once it has one.
   useEffect(() => {
     if (titleWrittenRef.current) return;
-    const firstUserMessage = agent.data?.messages?.find((m) => m.role === "user");
-    const firstPart = firstUserMessage?.parts?.find(
-      (p: { type: string; text?: string }) => p.type === "text",
+    const firstUserMessage = agent.messages.find((m) => m.role === "user");
+    const firstPart = firstUserMessage?.parts.find(
+      (p): p is Extract<EveMessagePart, { type: "text" }> => p.type === "text",
     );
-    if (!firstPart || !("text" in firstPart) || !firstPart.text) return;
+    if (!firstPart?.text) return;
     // Strip the injected "[mode: …]"/"[projectId: …]" context markers
     // (same as convertEvePart) so the title shows the actual message.
     const cleanText = firstPart.text.replace(MARKER_PREFIX, "").trim();
@@ -1014,41 +993,26 @@ export function useEveRuntime(
 
     titleWrittenRef.current = true;
     onTitleChange(cleanText.length > 25 ? cleanText.substring(0, 22) + "..." : cleanText);
-  }, [threadId, projectId, agent.data?.messages, onTitleChange]);
+  }, [threadId, projectId, agent.messages, onTitleChange]);
 
   // Watch agent messages/events for completed tool calls
   useEffect(() => {
-    if (!agent.data?.messages) return;
-    // The first pass sees the whole replayed thread (see toolsHydrated). Walk
-    // it so the once-only Sets below learn what has already happened, then
-    // dispatch nothing. Without this, every reload, thread switch and mode
-    // switch re-fires the tail of the saved history as if it had just
-    // occurred: the editor jumps to the last file Eve ever wrote in this
-    // thread, and `somescript:compiled` replays a stale Tectonic log into the
-    // terminal and swaps the PDF pane under whatever the user was reading
-    // (see the listener in app/page.tsx).
     const replaying = !toolsHydrated.current;
     toolsHydrated.current = true;
 
     let shouldRefresh = false;
-    // Last file Eve successfully wrote this pass — the editor jumps to it, so a
-    // multi-file turn lands on the file it finished with.
     let wrotePath: string | null = null;
-    // compile-project drives the editor's real terminal panel and PDF pane, not
-    // just its chat card, so both ends of its lifecycle are mirrored as events:
-    // one when it starts (clear the terminal, spin) and one when it settles (log,
-    // gutter marks, PDF refresh). See the listeners in app/page.tsx.
     let compileStarted = false;
     let compiled: CompiledEventDetail | null = null;
 
-    for (const msg of agent.data.messages) {
-      if (msg.role === "assistant" && msg.parts) {
+    for (const msg of agent.messages) {
+      if (msg.role === "assistant") {
         for (const part of msg.parts) {
-          if (part.type === "dynamic-tool" && part.state === "output-available") {
-            const toolCallId = part.toolCallId;
+          if (part.type === "tool" && part.state === "completed") {
+            const toolCallId = part.callId;
             if (!completedToolCalls.current.has(toolCallId)) {
               completedToolCalls.current.add(toolCallId);
-              const name = part.toolName;
+              const name = part.name;
               if (
                 name === "write_file" ||
                 name === "write-file" ||
@@ -1059,8 +1023,6 @@ export function useEveRuntime(
               ) {
                 shouldRefresh = true;
               }
-              // edit-file rides the same path: without this the splice lands in
-              // storage but the user's open editor never reloads it.
               if (name === "write_file" || name === "write-file" || name === "edit-file") {
                 const input = part.input as { path?: string } | undefined;
                 const output = part.output as { ok?: boolean; path?: string } | undefined;
@@ -1073,39 +1035,31 @@ export function useEveRuntime(
       }
     }
 
-    // Compile lifecycle, kept separate because it's the only tool with a *start*
-    // side effect and so needs both edges. Routed on the terminal state (not
-    // "anything that isn't output-available"), otherwise an errored or denied call
-    // would leave the terminal spinner running forever.
-    for (const msg of agent.data.messages) {
-      if (msg.role !== "assistant" || !msg.parts) continue;
+    for (const msg of agent.messages) {
+      if (msg.role !== "assistant") continue;
       for (const part of msg.parts) {
-        if (part.type !== "dynamic-tool" || part.toolName !== COMPILE_TOOL_NAME) continue;
+        if (part.type !== "tool" || part.name !== COMPILE_TOOL_NAME) continue;
 
         const isSettled =
-          part.state === "output-available" ||
-          part.state === "output-error" ||
-          part.state === "output-denied";
+          part.state === "completed" ||
+          part.state === "failed" ||
+          part.state === "rejected" ||
+          part.state === "cancelled";
 
         if (!isSettled) {
-          if (!compileStartedCalls.current.has(part.toolCallId)) {
-            compileStartedCalls.current.add(part.toolCallId);
+          if (!compileStartedCalls.current.has(part.callId)) {
+            compileStartedCalls.current.add(part.callId);
             compileStarted = true;
           }
           continue;
         }
 
-        if (compileSettledCalls.current.has(part.toolCallId)) continue;
-        compileSettledCalls.current.add(part.toolCallId);
+        if (compileSettledCalls.current.has(part.callId)) continue;
+        compileSettledCalls.current.add(part.callId);
 
         const output =
-          part.state === "output-available"
-            ? (part.output as CompileToolOutput | undefined)
-            : undefined;
+          part.state === "completed" ? (part.output as CompileToolOutput | undefined) : undefined;
 
-        // A set `error` (or no output at all) means the compile never ran — wrong
-        // compiler mode, throttled, tool threw. There's no log to show, so the
-        // listener only stops the spinner and leaves the terminal as it was.
         compiled =
           output && !output.error
             ? {
@@ -1124,8 +1078,6 @@ export function useEveRuntime(
       window.dispatchEvent(new CustomEvent("somescript:refresh-workspace"));
     }
     if (wrotePath) {
-      // The file the turn finished on. Paired with the tool:requested record,
-      // this is the end-to-end trail for "the AI changed my document".
       logEveAction("edit:applied", { path: wrotePath });
       window.dispatchEvent(new CustomEvent("somescript:open-file", { detail: wrotePath }));
     }
@@ -1142,11 +1094,11 @@ export function useEveRuntime(
         new CustomEvent<CompiledEventDetail>("somescript:compiled", { detail: compiled }),
       );
     }
-  }, [agent.data?.messages]);
+  }, [agent.messages]);
 
   // Dispatch refresh when agent finishes all work
   useEffect(() => {
-    if (agent.status === "ready") {
+    if (agent.status === "idle") {
       window.dispatchEvent(new CustomEvent("somescript:refresh-workspace"));
     }
   }, [agent.status]);

@@ -22,6 +22,9 @@ const defaultSiteUrl = process.env.NUXT_PUBLIC_SITE_URL || 'http://localhost:300
 
 export default defineNuxtConfig({
   extends: ['docus'],
+  devServer: {
+    host: 'localhost',
+  },
   modules: [
     '@vercel/analytics/nuxt',
     '@vercel/speed-insights/nuxt',

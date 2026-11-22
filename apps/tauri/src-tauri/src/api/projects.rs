@@ -11,18 +11,23 @@ use super::{
 use crate::{
     config,
     error::{ApiError, ApiResult, Os, blocking},
-    library::{self, RootSource},
-    storage::{Project, copy_recursive},
+    library::{self, Library, RootSource},
+    storage::{self, Project, copy_recursive},
     tex, zipio,
 };
 use axum::{
     Json,
     extract::{Multipart, Query, State},
-    http::header,
+    http::{StatusCode, header},
     response::Response,
 };
 use serde_json::{Value, json};
-use std::{collections::HashMap, fs, path::Path, time::SystemTime};
+use std::{
+    collections::HashMap,
+    fs, io,
+    path::Path,
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 /// (id, name, description). `id` is the folder under `src-tauri/templates/`.
 const TEMPLATES: &[(&str, &str, &str)] = &[
@@ -221,6 +226,155 @@ pub async fn export(
     ))
 }
 
+/// `GET /api/project/export?projectId=&type=pdf|zip`: the editor's export route, served here so the
+/// editor's Project Files menu works on desktop. Mirrors apps/editor/app/api/project/export/route.ts.
+pub async fn project_export(
+    State(s): State<ApiState>,
+    Query(q): Query<HashMap<String, String>>,
+) -> ApiResult<Response> {
+    let id = q.get("projectId").map(String::as_str);
+    let project = s.library.project(id)?;
+    let name = id.unwrap_or_default().to_owned();
+    match q.get("type").map(String::as_str) {
+        Some("zip") => {
+            let bytes = blocking(move || zipio::export_zip(&project)).await?;
+            let filename = export_filename(&name, "zip");
+            Ok(bytes_response(
+                bytes,
+                &[
+                    (header::CONTENT_TYPE, "application/zip".into()),
+                    (header::CONTENT_DISPOSITION, attachment(&filename)),
+                ],
+            ))
+        }
+        Some("pdf") => {
+            // Always a fresh build: a cached PDF may be older than the user's last edit.
+            let rx = tex::start_compile(s.tex.clone(), &project, "main.tex")?;
+            let log = collect_log(rx).await;
+            if !log.contains("[SUCCESS]") {
+                return Err(ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, log));
+            }
+            let pdf = project.read_bytes(".preview-cache/main.pdf").map_err(|_| {
+                ApiError::not_found(
+                    "PDF preview file not found. Please compile the project first in the editor.",
+                )
+            })?;
+            let filename = export_filename(&name, "pdf");
+            Ok(bytes_response(
+                pdf,
+                &[
+                    (header::CONTENT_TYPE, "application/pdf".into()),
+                    (header::CONTENT_DISPOSITION, attachment(&filename)),
+                ],
+            ))
+        }
+        _ => Err(ApiError::bad_request("Invalid type parameter")),
+    }
+}
+
+async fn collect_log(mut rx: tokio::sync::mpsc::Receiver<axum::body::Bytes>) -> String {
+    let mut log = Vec::new();
+    while let Some(chunk) = rx.recv().await {
+        log.extend_from_slice(&chunk);
+    }
+    String::from_utf8_lossy(&log).into_owned()
+}
+
+/// `<name>_<UTC stamp>.<ext>` with the characters the browser or a filesystem would choke on
+/// replaced, as apps/editor's `exportFilename` does. The stamp is `YYYY-MM-DD_HH-MM-SS`.
+fn export_filename(name: &str, ext: &str) -> String {
+    let mut safe = String::new();
+    let mut in_bad_run = false;
+    for c in name.chars() {
+        if c.is_ascii_alphanumeric() || " _.-".contains(c) {
+            safe.push(c);
+            in_bad_run = false;
+        } else if !in_bad_run {
+            safe.push('-');
+            in_bad_run = true;
+        }
+    }
+    let safe = safe.trim();
+    let safe = if safe.is_empty() { "project" } else { safe };
+    format!("{safe}_{}.{ext}", utc_stamp(SystemTime::now()))
+}
+
+/// `YYYY-MM-DD_HH-MM-SS` in UTC. Civil-date conversion from days since the epoch (Howard
+/// Hinnant's algorithm), so no date crate is needed for one filename.
+fn utc_stamp(now: SystemTime) -> String {
+    let secs = now
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let (days, rem) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!(
+        "{year:04}-{month:02}-{day:02}_{:02}-{:02}-{:02}",
+        rem / 3600,
+        rem % 3600 / 60,
+        rem % 60
+    )
+}
+
+/// `POST /api/project/clone {projectId}`: copies a project into a new folder named
+/// `<name> (copy)`. Mirrors the cloud duplicate (apps/web duplicateProject + the editor copy):
+/// the project's files come across, but build output, dependency folders and per-user state
+/// (chat history, editor prefs) stay behind. Only the project settings and tasks carry over.
+pub async fn project_clone(
+    State(s): State<ApiState>,
+    Json(body): Json<Value>,
+) -> ApiResult<Json<Value>> {
+    let id = str_field(&body, "projectId").unwrap_or_default();
+    let source = s.library.project(Some(&id))?;
+    let library = s.library.clone();
+    let new_id = blocking(move || duplicate_project(&library, &source, &id)).await?;
+    Ok(Json(json!({ "id": new_id })))
+}
+
+fn duplicate_project(library: &Library, source: &Project, source_id: &str) -> ApiResult<String> {
+    let new_id = library.create(&format!("{source_id} (copy)"))?;
+    let dest = library.root().join(&new_id);
+    // Whatever fails after the folder exists, it must not be left behind half-copied.
+    if let Err(e) = copy_for_duplicate(source.root(), &dest) {
+        let _ = fs::remove_dir_all(&dest);
+        return Err(ApiError::io_at("Couldn't copy the project", &dest, &e));
+    }
+    Project::open(dest.clone())
+        .map_err(|e| ApiError::io_at("Couldn't open the new project", &dest, &e))?
+        .touch();
+    Ok(new_id)
+}
+
+fn copy_for_duplicate(src: &Path, dst: &Path) -> io::Result<()> {
+    fs::create_dir_all(dst)?;
+    for entry in fs::read_dir(src)? {
+        let entry = entry?;
+        if storage::is_excluded(&entry.file_name().to_string_lossy()) {
+            continue;
+        }
+        copy_recursive(&entry.path(), &dst.join(entry.file_name()))?;
+    }
+    for rel in [meta::SETTINGS_PATH, meta::TASKS_PATH] {
+        let from = src.join(rel);
+        if from.is_file() {
+            let to = dst.join(rel);
+            if let Some(parent) = to.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            fs::copy(&from, &to)?;
+        }
+    }
+    Ok(())
+}
+
 /// Where the library is, and whether first-run setup is done. Worked out from the config and the
 /// environment alone: it must not touch the library folder, so the first-run screen can decide
 /// what to show before the OS has been asked for access to anything.
@@ -393,3 +547,31 @@ const WARMUP_DOC: &str = r"\documentclass{article}
 Warming the package cache.
 \end{document}
 ";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn export_names_are_safe_and_stamped_like_the_editor() {
+        let name = export_filename("My Paper: final!!", "pdf");
+        assert!(name.starts_with("My Paper- final-_"), "{name}");
+        assert!(name.ends_with(".pdf"), "{name}");
+        assert_eq!(name.len(), "My Paper- final-".len() + 1 + 19 + 4, "{name}");
+        assert!(export_filename("   ", "zip").starts_with("project_"));
+    }
+
+    #[test]
+    fn utc_stamp_is_utc_and_handles_leap_days() {
+        assert_eq!(
+            utc_stamp(UNIX_EPOCH + Duration::from_secs(1_700_000_000)),
+            "2023-11-14_22-13-20"
+        );
+        assert_eq!(
+            utc_stamp(UNIX_EPOCH + Duration::from_secs(1_709_210_096)),
+            "2024-02-29_12-34-56"
+        );
+        assert_eq!(utc_stamp(UNIX_EPOCH), "1970-01-01_00-00-00");
+    }
+}

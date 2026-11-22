@@ -1,15 +1,16 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import {
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
-  ArrowUpRight,
+  Copy,
   Download,
   FileDown,
   FileText,
   Folder,
   FolderOpen,
+  MoreVertical,
   Pencil,
   Plus,
   RotateCcw,
@@ -31,6 +32,13 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
   Empty,
   EmptyContent,
   EmptyDescription,
@@ -47,7 +55,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import * as api from "./api";
 import { FolderDialog, ImportDialog, NewProjectDialog, RenameDialog } from "./dialogs";
 import { daysLeft, timeAgo } from "./format";
@@ -203,6 +211,13 @@ export default function Library() {
             projects={projects}
             onNew={() => setDialog("new")}
             onRename={setRenaming}
+            onDuplicate={(p) =>
+              act(
+                "Couldn't duplicate project",
+                () => api.duplicateProject(p.id),
+                `Duplicated “${p.name}”`,
+              )
+            }
             onTrash={(p) =>
               act(
                 "Couldn't move to trash",
@@ -327,29 +342,49 @@ function ProjectList({
   projects,
   onNew,
   onRename,
+  onDuplicate,
   onTrash,
 }: {
   projects: api.Project[] | null;
   onNew: () => void;
   onRename: (p: api.Project) => void;
+  onDuplicate: (p: api.Project) => Promise<void>;
   onTrash: (p: api.Project) => void;
 }) {
   const [sortConfig, setSortConfig] = useState<{
     key: "name" | "updatedAt";
     direction: "asc" | "desc";
   }>({ key: "updatedAt", direction: "desc" });
-  const [pdfBusy, setPdfBusy] = useState<string | null>(null);
+  const [pendingAction, setPendingAction] = useState<PendingAction | null>(null);
 
   const handleDownloadPdf = async (p: api.Project) => {
-    setPdfBusy(p.id);
+    setPendingAction({ id: p.id, type: "pdf" });
     try {
       const safeName = await api.downloadPdf(p.id, p.name);
       toast.success(`Downloaded ${safeName}.pdf`);
     } catch (e) {
       failed("Couldn't make the PDF", e);
     } finally {
-      setPdfBusy(null);
+      setPendingAction(null);
     }
+  };
+
+  const handleDuplicate = async (p: api.Project) => {
+    setPendingAction({ id: p.id, type: "duplicate" });
+    try {
+      await onDuplicate(p);
+    } finally {
+      setPendingAction(null);
+    }
+  };
+
+  const handleDownloadSource = (p: api.Project) => {
+    const link = document.createElement("a");
+    link.href = api.exportUrl(p.id);
+    link.download = "";
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
   };
 
   const requestSort = (key: "name" | "updatedAt") => {
@@ -504,47 +539,16 @@ function ProjectList({
                   onClick={(e) => e.stopPropagation()}
                   className="px-6 py-4 text-right w-[240px]"
                 >
-                  <div className="flex items-center justify-end gap-1.5">
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <Button
-                          variant="outline"
-                          size="icon"
-                          className="h-8 w-8 text-primary hover:text-primary-foreground hover:bg-primary transition-colors bg-secondary/50 rounded-lg border border-border"
-                          onClick={() => api.openProject(p.id)}
-                          aria-label={`Open ${p.name}`}
-                        >
-                          <ArrowUpRight className="h-4 w-4" />
-                        </Button>
-                      </TooltipTrigger>
-                      <TooltipContent>Open Project</TooltipContent>
-                    </Tooltip>
-                    <RowAction label="Rename" aria={`Rename ${p.name}`} onClick={() => onRename(p)}>
-                      <Pencil className="h-4 w-4" />
-                    </RowAction>
-                    <RowAction
-                      label={pdfBusy === p.id ? "Preparing PDF…" : "Download PDF"}
-                      aria={`Download PDF of ${p.name}`}
-                      disabled={pdfBusy === p.id}
-                      onClick={() => void handleDownloadPdf(p)}
-                    >
-                      {pdfBusy === p.id ? <Spinner /> : <FileDown className="h-4 w-4" />}
-                    </RowAction>
-                    <RowAction
-                      label="Export as ZIP"
-                      aria={`Export ${p.name} as ZIP`}
-                      href={api.exportUrl(p.id)}
-                    >
-                      <Download className="h-4 w-4" />
-                    </RowAction>
-                    <RowAction
-                      label="Move to trash"
-                      aria={`Move ${p.name} to trash`}
-                      destructive
-                      onClick={() => onTrash(p)}
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </RowAction>
+                  <div className="flex items-center justify-end gap-2">
+                    <ProjectMenu
+                      project={p}
+                      pendingAction={pendingAction}
+                      onRename={onRename}
+                      onDuplicate={handleDuplicate}
+                      onDownload={handleDownloadPdf}
+                      onDownloadSource={handleDownloadSource}
+                      onDelete={onTrash}
+                    />
                   </div>
                 </TableCell>
               </TableRow>
@@ -556,51 +560,71 @@ function ProjectList({
   );
 }
 
-/** One icon button of a project row: a tooltip names it, `aria` is its accessible name. */
-function RowAction({
-  label,
-  aria,
-  children,
-  onClick,
-  href,
-  disabled,
-  destructive,
+type PendingAction = { id: string; type: "pdf" | "duplicate" };
+
+/** The row's options menu: same items, labels, order and icon colours as the web dashboard's. */
+function ProjectMenu({
+  project,
+  pendingAction,
+  onRename,
+  onDuplicate,
+  onDownload,
+  onDownloadSource,
+  onDelete,
 }: {
-  label: string;
-  aria: string;
-  children: ReactNode;
-  onClick?: () => void;
-  href?: string;
-  disabled?: boolean;
-  destructive?: boolean;
+  project: api.Project;
+  pendingAction: PendingAction | null;
+  onRename: (p: api.Project) => void;
+  onDuplicate: (p: api.Project) => void;
+  onDownload: (p: api.Project) => void;
+  onDownloadSource: (p: api.Project) => void;
+  onDelete: (p: api.Project) => void;
 }) {
-  const className = destructive
-    ? "h-8 w-8 text-destructive hover:bg-destructive hover:text-white"
-    : "h-8 w-8";
+  const isBusy = pendingAction?.id === project.id;
+  const isPending = (type: PendingAction["type"]) => isBusy && pendingAction?.type === type;
+
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        {href ? (
-          <Button variant="outline" size="icon" className={className} asChild>
-            <a href={href} download aria-label={aria}>
-              {children}
-            </a>
-          </Button>
-        ) : (
-          <Button
-            variant="outline"
-            size="icon"
-            className={className}
-            aria-label={aria}
-            disabled={disabled}
-            onClick={onClick}
-          >
-            {children}
-          </Button>
-        )}
-      </TooltipTrigger>
-      <TooltipContent>{label}</TooltipContent>
-    </Tooltip>
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label={`Project options for ${project.name}`}
+          className="h-8 w-8 text-muted-foreground hover:text-foreground"
+        >
+          <MoreVertical className="h-4 w-4" />
+          <span className="sr-only">Project options</span>
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-48">
+        <DropdownMenuItem onSelect={() => onRename(project)}>
+          <Pencil className="mr-2 h-4 w-4 text-blue-500" />
+          <span>Rename Project</span>
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => onDuplicate(project)} disabled={isBusy}>
+          {isPending("duplicate") ? <Spinner /> : <Copy className="mr-2 h-4 w-4 text-violet-500" />}
+          <span>Duplicate Project</span>
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onSelect={() => onDownload(project)} disabled={isBusy}>
+          {isPending("pdf") ? <Spinner /> : <FileDown className="mr-2 h-4 w-4 text-primary" />}
+          <span>Download PDF</span>
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => onDownloadSource(project)} disabled={isBusy}>
+          <Download className="mr-2 h-4 w-4 text-emerald-500" />
+          <span>Download Source</span>
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem
+          variant="destructive"
+          onSelect={() => onDelete(project)}
+          disabled={isBusy}
+        >
+          <Trash2 className="mr-2 h-4 w-4" />
+          <span>Delete Project</span>
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 

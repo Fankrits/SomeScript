@@ -63,6 +63,33 @@ test.describe("files", () => {
     await expect.poll(() => treePaths(request, project.id)).not.toContain(copy);
   });
 
+  test("the Project Files menu creates a file, exports a ZIP, and duplicates the project", async ({
+    page,
+    project,
+    request,
+  }) => {
+    await openEditor(page, project);
+    await page.getByRole("button", { name: "Project actions" }).click();
+    await page.getByRole("menuitem", { name: "New File" }).click();
+    await expect(fileNode(page, "untitled.tex")).toBeVisible();
+
+    await page.getByRole("button", { name: "Project actions" }).click();
+    const download = page.waitForEvent("download");
+    await page.getByRole("menuitem", { name: "Export ZIP" }).click();
+    expect((await download).suggestedFilename()).toMatch(/\.zip$/);
+
+    await page.getByRole("button", { name: "Project actions" }).click();
+    const pdf = page.waitForEvent("download");
+    await page.getByRole("menuitem", { name: "Export PDF" }).click();
+    expect((await pdf).suggestedFilename()).toMatch(/\.pdf$/);
+
+    await page.getByRole("button", { name: "Project actions" }).click();
+    await page.getByRole("menuitem", { name: "Duplicate Project" }).click();
+    await expect(page.getByText(/Duplicated/)).toBeVisible();
+    const listed = await request.get("/api/projects").then((r) => r.json());
+    expect(listed.projects.map((p: { id: string }) => p.id)).toContain(`${project.id} (copy)`);
+  });
+
   test("creates a folder, uploads a file, and downloads one", async ({ page, project, api }) => {
     await openEditor(page, project);
     await page.getByTitle("New Folder").click();

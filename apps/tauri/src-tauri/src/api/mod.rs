@@ -75,6 +75,8 @@ where
             get(meta::prefs_get).put(meta::prefs_put),
         )
         .route("/api/project/name", get(meta::project_name))
+        .route("/api/project/export", get(projects::project_export))
+        .route("/api/project/clone", post(projects::project_clone))
         // Library screen (desktop only)
         .route("/api/projects", get(projects::list).post(projects::create))
         .route("/api/projects/rename", post(projects::rename))
