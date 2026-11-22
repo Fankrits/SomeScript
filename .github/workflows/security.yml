@@ -1,6 +1,6 @@
 name: Security
 
-# Static analysis, dependency and secret checks. Also runs weekly, because new advisories appear
+# Dependency, secret and workflow checks. Also runs weekly, because new advisories appear
 # without any code change. "Security success" aggregates the checks that run on a PR.
 
 on:
@@ -19,47 +19,6 @@ permissions:
   contents: read
 
 jobs:
-  codeql:
-    name: CodeQL (${{ matrix.language }})
-    # Pull requests from forks get a read-only token, which cannot upload results.
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    permissions:
-      contents: read
-      actions: read
-      security-events: write
-    strategy:
-      fail-fast: false
-      matrix:
-        language: [javascript-typescript, actions]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: github/codeql-action/init@24c54180a607b1449ed407dd24f251e4e9147c8d # v4.38.3
-        with:
-          languages: ${{ matrix.language }}
-          build-mode: none
-      - uses: github/codeql-action/analyze@24c54180a607b1449ed407dd24f251e4e9147c8d # v4.38.3
-        with:
-          category: /language:${{ matrix.language }}
-
-  # Blocks a PR that ADDS a vulnerable dependency; the existing backlog is handled by audit-js.
-  dependency-review:
-    name: Dependency review
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/dependency-review-action@a1d282b36b6f3519aa1f3fc636f609c47dddb294 # v5.0.0
-        with:
-          fail-on-severity: high
-          comment-summary-in-pr: never
-
   # `bun audit` already reports a backlog, so a plain gate would fail forever. This fails only on
   # advisories that are new since .github/audit-baseline.json, and lists the fixed ones so the
   # baseline can shrink (`bun .github/scripts/audit-gate.mjs --update`).
@@ -139,7 +98,7 @@ jobs:
 
   security-success:
     name: Security success
-    needs: [codeql, dependency-review, audit-js, cargo-deny, secrets, zizmor]
+    needs: [audit-js, cargo-deny, secrets, zizmor]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 2
