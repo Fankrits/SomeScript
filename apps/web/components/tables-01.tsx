@@ -350,7 +350,6 @@ export default function ProjectsTable({ projects, editorUrl }: ProjectsTableProp
                   onClick={(e) => e.stopPropagation()}
                   className="flex items-center gap-1.5 shrink-0"
                 >
-
                   <ProjectMenu
                     project={project}
                     pendingAction={pendingAction}

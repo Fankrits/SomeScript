@@ -233,9 +233,7 @@ export async function renameProject(
  * Duplicates a project: inserts a new project row, then has the editor service
  * copy the source's files (plus main-file settings and tasks) into it.
  */
-export async function duplicateProject(
-  projectId: string,
-): Promise<{ error: string } | void> {
+export async function duplicateProject(projectId: string): Promise<{ error: string } | void> {
   const { userId, orgId } = await auth();
 
   if (!userId) {

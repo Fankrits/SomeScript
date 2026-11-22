@@ -5,15 +5,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { UserButton, OrganizationSwitcher } from "@clerk/nextjs";
-import {
-  CreditCard,
-  Folder,
-  X,
-  PanelLeft,
-  LayoutTemplate,
-  Trash2,
-  Monitor,
-} from "lucide-react";
+import { CreditCard, Folder, X, PanelLeft, LayoutTemplate, Trash2, Monitor } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Badge } from "@/components/ui/badge";
 import { UpgradeDialog } from "@/components/upgrade-dialog";
