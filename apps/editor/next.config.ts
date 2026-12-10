@@ -6,8 +6,8 @@ import path from "path";
 const isProd = process.env.NODE_ENV === "production";
 
 const cspHeader = `
-  default-src 'self' 'unsafe-eval' 'unsafe-inline' blob: data: https:;
-  script-src 'self' 'unsafe-eval' 'unsafe-inline' blob: https:;
+  default-src 'self' 'unsafe-eval' 'wasm-unsafe-eval' 'unsafe-inline' blob: data: https:;
+  script-src 'self' 'unsafe-eval' 'wasm-unsafe-eval' 'unsafe-inline' blob: https:;
   style-src 'self' 'unsafe-inline' https:;
   img-src 'self' blob: data: https:;
   font-src 'self' data: https:;
@@ -17,7 +17,7 @@ const cspHeader = `
 `;
 
 const nextConfig: NextConfig = {
-  serverExternalPackages: ["@aws-sdk/client-s3"],
+  serverExternalPackages: ["@aws-sdk/client-s3", "@embedpdf/engine", "@embedpdf/engine-runtime"],
   async headers() {
     return [
       {

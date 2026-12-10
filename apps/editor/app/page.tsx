@@ -78,7 +78,7 @@ import { parseCompileErrors, type CompileError } from "@/lib/compile-errors";
 import { trackEvent, upgradeSession } from "@/components/analytics/clarity";
 import nextDynamic from "next/dynamic";
 
-// The PDF stack (embedpdf + the ~3.5MB pdfium.wasm it fetches from the CDN) is only
+// The PDF stack (@embedpdf/react + @embedpdf/engine WASM/worker bundle) is only
 // needed once a compile produces a PDF, so it stays out of the initial editor bundle.
 const PdfPreview = nextDynamic(() => import("@/components/editor/pdf-preview"), {
   ssr: false,
@@ -449,7 +449,7 @@ const Example = () => {
   const [pdfUrl, setPdfUrl] = useState<string | null>(null);
   // Latches true the first time a PDF is available and never goes back — see
   // the pdfPreviewPane render below for why: unmounting PdfPreview tears down
-  // and respawns its pdfium engine (a WebWorker + a ~3.5MB wasm reload), and
+  // its Viewer kernel and cancels pending renders, and
   // pdfUrl goes back to null on nearly every non-PDF file selection, so
   // gating the mount on pdfUrl itself thrashes the engine on normal browsing.
   const [hasShownPdf, setHasShownPdf] = useState(false);
