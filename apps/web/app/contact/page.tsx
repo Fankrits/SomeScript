@@ -51,7 +51,7 @@ export default function ContactPage() {
                   contact@fankrits.com
                 </a>
                 <p className="text-[10px] text-muted-foreground/70 leading-relaxed font-light">
-                  We typical respond within 12–24 business hours.
+                  We typically respond within 12–24 business hours.
                 </p>
               </div>
             </div>
@@ -75,8 +75,8 @@ export default function ContactPage() {
           </div>
 
           {/* Info Banner */}
-          <div className="flex items-start gap-3 p-4 rounded-lg bg-amber-500/10 border border-amber-500/20 text-amber-300">
-            <ShieldAlert className="h-5 w-5 shrink-0 mt-0.5 text-amber-400" />
+          <div className="flex items-start gap-3 p-4 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-900">
+            <ShieldAlert className="h-5 w-5 shrink-0 mt-0.5 text-amber-600" />
             <p className="text-xs font-light leading-relaxed">
               <strong>Security Notice:</strong> Please do not submit confidential manuscript drafts
               or sensitive API keys via general support emails. Always keep credentials private.

@@ -267,6 +267,9 @@ export function TemplateGrid({
                   <Image
                     src={`/api/template/thumbnail/${tpl.id}`}
                     alt=""
+                    // Next 16.5's image optimizer fetches internal URLs with no cookies, so the
+                    // Clerk-protected route answers 401. The route already serves a cached PNG.
+                    unoptimized
                     fill
                     loading="lazy"
                     className="object-cover object-top"
