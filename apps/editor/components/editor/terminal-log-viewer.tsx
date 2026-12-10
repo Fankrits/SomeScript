@@ -46,6 +46,20 @@ export function TerminalLogViewer({
   const [mode, setMode] = useState<"raw" | "cards">("cards");
 
   const errors = useMemo(() => parseCompileErrors(output, compilePath), [output, compilePath]);
+  // Fatal errors such as "! File ended while scanning use of \\end" carry no
+  // file:line, so parseCompileErrors skips them; without this the Cards view
+  // would claim "No compilation errors" for a build that failed.
+  const fatalMessage = useMemo(() => {
+    if (errors.length > 0 || !output.includes("[ERROR]")) return null;
+    const lines = output
+      .replace(/\u001b\[[0-9;]*m/g, "")
+      .split("\n")
+      .map((l) => l.trim())
+      .filter((l) => /^(!|\[ERROR\]|error:|Runaway)/.test(l));
+    return lines.length > 0
+      ? lines.join("\n")
+      : "Compilation failed. See the Raw view for details.";
+  }, [errors, output]);
 
   return (
     <Terminal
@@ -122,7 +136,13 @@ export function TerminalLogViewer({
         <TerminalContent className="max-h-none flex-1 overflow-auto text-xs" />
       ) : (
         <div className="flex-1 overflow-auto p-4 space-y-3">
-          {errors.length === 0 ? (
+          {fatalMessage ? (
+            <div className="rounded-lg border border-rose-500/20 bg-zinc-900/60 p-3">
+              <div className="rounded-md border border-zinc-800/80 bg-zinc-950/80 p-2.5 font-mono text-xs text-rose-300/90 whitespace-pre-wrap break-words leading-relaxed">
+                {fatalMessage}
+              </div>
+            </div>
+          ) : errors.length === 0 ? (
             <div className="flex flex-col items-center justify-center h-full min-h-[160px] p-6 text-center text-zinc-400">
               <CheckCircle2Icon className="size-8 text-emerald-500 mb-2" />
               <p className="text-sm font-medium text-zinc-200">No compilation errors</p>

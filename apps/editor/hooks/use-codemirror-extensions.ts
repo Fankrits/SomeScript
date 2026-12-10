@@ -1,5 +1,6 @@
 import { useMemo } from "react";
-import { Extension } from "@codemirror/state";
+import { EditorState, Extension, Transaction } from "@codemirror/state";
+import { ExternalChange } from "@uiw/react-codemirror";
 import {
   EditorView,
   highlightActiveLine,
@@ -121,6 +122,15 @@ export function useCodeMirrorExtensions(
       extensions.push(yCollab(ytext, awareness));
       extensions.push(collabCursorTheme);
     }
+
+    // A file loading in (the `value` prop syncing after the doc was created) is
+    // not something the user typed: keep it out of the undo history, otherwise
+    // the first Undo replaces the whole freshly-loaded document with empty.
+    extensions.push(
+      EditorState.transactionExtender.of((tr) =>
+        tr.annotation(ExternalChange) ? { annotations: Transaction.addToHistory.of(false) } : null,
+      ),
+    );
 
     if (currentLanguage === "latex") {
       extensions.push(latex({ enableTooltips: settings.tooltipsEnabled }));

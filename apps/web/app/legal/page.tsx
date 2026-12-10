@@ -78,10 +78,10 @@ export default function LegalPage() {
                   2. How We Use Document Content
                 </h3>
                 <p>
-                  Document content (your `.tex` and `.bib` files) is used solely to provide visual
-                  editing capabilities, AI co-authoring suggestions, and server-side PDF
-                  typesetting. We do not inspect, publish, or sell your research content or
-                  metadata.
+                  Document content (your <code>.tex</code> and <code>.bib</code> files) is used
+                  solely to provide visual editing capabilities, AI co-authoring suggestions, and
+                  server-side PDF typesetting. We do not inspect, publish, or sell your research
+                  content or metadata.
                 </p>
                 <h3 className="text-base font-serif font-semibold text-foreground mt-4">
                   3. Data Sharing & Security
@@ -154,9 +154,9 @@ export default function LegalPage() {
                 </h3>
                 <p>
                   Tectonic compilation subprocesses run in isolated sandbox structures. Absolute
-                  paths are parsed and resolved using strict verification policies
-                  (`getProjectPath()`) to lock compiler actions exclusively within your project
-                  directories.
+                  paths are parsed and resolved using strict verification policies (
+                  <code>getProjectPath()</code>) to lock compiler actions exclusively within your
+                  project directories.
                 </p>
                 <h3 className="text-base font-serif font-semibold text-foreground mt-4">
                   2. Encryption
