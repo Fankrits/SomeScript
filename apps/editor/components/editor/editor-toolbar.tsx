@@ -2,7 +2,16 @@
 
 import type { EditorView } from "@codemirror/view";
 import { Braces, ChevronDown, Code2, Redo2, Undo2 } from "lucide-react";
-import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  memo,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { cn } from "@/lib/utils";
 import {
   DropdownMenu,
@@ -209,7 +218,11 @@ export const EditorToolbar = memo(
       needed.current[level] = content.offsetWidth + (switchRef.current?.offsetWidth ?? 0) + 18;
       const width = bar.clientWidth;
       if (needed.current[level] > width && level < MAX_LEVEL) setLevel(level + 1);
-      else if (level > 0 && needed.current[level - 1] !== undefined && width >= needed.current[level - 1])
+      else if (
+        level > 0 &&
+        needed.current[level - 1] !== undefined &&
+        width >= needed.current[level - 1]
+      )
         setLevel(level - 1);
     }, [level]);
     useLayoutEffect(checkFit);

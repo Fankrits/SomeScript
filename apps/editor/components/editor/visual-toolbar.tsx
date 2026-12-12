@@ -416,72 +416,76 @@ export const VisualToolbar = memo(
                 {moreView === "menu" && (
                   <Command>
                     <CommandList className="max-h-80">
-                      {foldLists && (<CommandGroup heading="Lists">
-                        {VISUAL_LIST_KINDS.map((item) => {
-                          const Icon = item.icon;
-                          const isActive = listKind === item.kind;
-                          return (
-                            <CommandItem
-                              key={item.kind}
-                              value={item.label}
-                              onSelect={() => {
-                                if (!view) return;
-                                toggleList(view, item.kind);
-                                closePickersAndFocus();
-                              }}
-                            >
-                              <Icon className="size-3.5" />
-                              <span>{item.label}</span>
-                              {isActive && <Check className="ml-auto size-3.5 text-primary" />}
-                            </CommandItem>
-                          );
-                        })}
-                      </CommandGroup>)}
-                      {foldInserts && (<CommandGroup heading="Insert">
-                        <CommandItem value="Insert image" onSelect={() => setMoreView("image")}>
-                          <ImageIcon className="size-3.5" />
-                          <span>Image…</span>
-                        </CommandItem>
-                        <CommandItem value="Insert table" onSelect={() => setMoreView("table")}>
-                          <Table className="size-3.5" />
-                          <span>Table…</span>
-                        </CommandItem>
-                        {VISUAL_EQUATION_OPTIONS.map((opt) => {
-                          const Icon = opt.icon;
-                          return (
-                            <CommandItem
-                              key={opt.label}
-                              value={opt.label}
-                              onSelect={() => {
-                                if (!view) return;
-                                insertEquation(view, opt.display);
-                                closePickersAndFocus();
-                              }}
-                            >
-                              <Icon className="size-3.5" />
-                              <span>{opt.label}</span>
-                              <CommandShortcut>{opt.shortcut}</CommandShortcut>
-                            </CommandItem>
-                          );
-                        })}
-                        <CommandItem
-                          value="Insert citation"
-                          onSelect={() => setMoreView("citation")}
-                        >
-                          <BookOpen className="size-3.5" />
-                          <span>Citation…</span>
-                        </CommandItem>
-                        <CommandItem
-                          value="Insert cross-reference"
-                          onSelect={() => {
-                            refreshLabels();
-                            setMoreView("reference");
-                          }}
-                        >
-                          <ArrowUpRight className="size-3.5" />
-                          <span>Cross-reference…</span>
-                        </CommandItem>
-                      </CommandGroup>)}
+                      {foldLists && (
+                        <CommandGroup heading="Lists">
+                          {VISUAL_LIST_KINDS.map((item) => {
+                            const Icon = item.icon;
+                            const isActive = listKind === item.kind;
+                            return (
+                              <CommandItem
+                                key={item.kind}
+                                value={item.label}
+                                onSelect={() => {
+                                  if (!view) return;
+                                  toggleList(view, item.kind);
+                                  closePickersAndFocus();
+                                }}
+                              >
+                                <Icon className="size-3.5" />
+                                <span>{item.label}</span>
+                                {isActive && <Check className="ml-auto size-3.5 text-primary" />}
+                              </CommandItem>
+                            );
+                          })}
+                        </CommandGroup>
+                      )}
+                      {foldInserts && (
+                        <CommandGroup heading="Insert">
+                          <CommandItem value="Insert image" onSelect={() => setMoreView("image")}>
+                            <ImageIcon className="size-3.5" />
+                            <span>Image…</span>
+                          </CommandItem>
+                          <CommandItem value="Insert table" onSelect={() => setMoreView("table")}>
+                            <Table className="size-3.5" />
+                            <span>Table…</span>
+                          </CommandItem>
+                          {VISUAL_EQUATION_OPTIONS.map((opt) => {
+                            const Icon = opt.icon;
+                            return (
+                              <CommandItem
+                                key={opt.label}
+                                value={opt.label}
+                                onSelect={() => {
+                                  if (!view) return;
+                                  insertEquation(view, opt.display);
+                                  closePickersAndFocus();
+                                }}
+                              >
+                                <Icon className="size-3.5" />
+                                <span>{opt.label}</span>
+                                <CommandShortcut>{opt.shortcut}</CommandShortcut>
+                              </CommandItem>
+                            );
+                          })}
+                          <CommandItem
+                            value="Insert citation"
+                            onSelect={() => setMoreView("citation")}
+                          >
+                            <BookOpen className="size-3.5" />
+                            <span>Citation…</span>
+                          </CommandItem>
+                          <CommandItem
+                            value="Insert cross-reference"
+                            onSelect={() => {
+                              refreshLabels();
+                              setMoreView("reference");
+                            }}
+                          >
+                            <ArrowUpRight className="size-3.5" />
+                            <span>Cross-reference…</span>
+                          </CommandItem>
+                        </CommandGroup>
+                      )}
                     </CommandList>
                   </Command>
                 )}
