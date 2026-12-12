@@ -1,19 +1,40 @@
-# SomeScript — Modern AI-Powered LaTeX Platform
+<div align="center">
 
-**SomeScript** is a LaTeX editor with two ways to use it:
+<img src="apps/web/public/logo512.png" alt="SomeScript" width="112" height="112" />
 
-- **SomeScript Desktop** — a **free app for macOS, Windows and Linux**. Your projects are plain folders on your computer, LaTeX compiles locally with a bundled [Tectonic](https://tectonic-typesetting.github.io/), and there is no account, no cloud and no subscription. An optional AI assistant works with your own API key.
-- **SomeScript Cloud** — the hosted platform: marketing site, sign-in, workspaces and billing, the same editor in the browser, and a compile service. Built as a Bun-managed monorepo.
+# SomeScript
 
-Both share one editor: CodeMirror with LaTeX highlighting, an embedded PDF preview with SyncTeX, project-wide search and replace, and an AI assistant that can read, edit and compile your project.
+**A modern LaTeX editor with an AI assistant. Free on your desktop, or hosted in the cloud.**
+
+[![License: Apache 2.0](https://img.shields.io/badge/license-Apache--2.0-0f4c5c.svg?style=flat-square)](LICENSE)
+[![Platforms](https://img.shields.io/badge/desktop-macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-0f4c5c?style=flat-square)](#-install-the-desktop-app)
+[![Built with Tauri](https://img.shields.io/badge/built%20with-Tauri%20v2-0f4c5c?style=flat-square)](https://tauri.app/)
+[![Next.js 16](https://img.shields.io/badge/Next.js-16-0f4c5c?style=flat-square)](https://nextjs.org/)
+[![Bun](https://img.shields.io/badge/Bun-1.4.5-0f4c5c?style=flat-square)](https://bun.sh/)
+
+[Install](#-install-the-desktop-app) · [Features](#-features) · [Architecture](#-architecture) · [Develop](#-development) · [Docs](#-documentation) · [License](#-license)
+
+</div>
 
 ---
 
-## 🖥️ SomeScript Desktop
+SomeScript comes in two flavours that share **one editor**:
 
-### Install
+|                  | 🖥️ **SomeScript Desktop**                                                 | ☁️ **SomeScript Cloud**              |
+| :--------------- | :------------------------------------------------------------------------ | :----------------------------------- |
+| **What it is**   | A free app for macOS, Windows and Linux                                   | The hosted platform                  |
+| **Your files**   | Plain folders on your computer                                            | Workspaces and projects in the cloud |
+| **Compiling**    | Bundled [Tectonic](https://tectonic-typesetting.github.io/), runs locally | Containerised compile service        |
+| **Account**      | None. No telemetry, no subscription                                       | Sign-in, workspaces, billing         |
+| **AI assistant** | Bring your own API key                                                    | Hosted Eve agent                     |
 
-Pick one. Each command installs the latest release; the `curl` and `irm` installers check its SHA-256 against the release's `SHA256SUMS.txt` first and stop on a mismatch.
+The editor itself is CodeMirror 6 with LaTeX highlighting, a PDF preview with SyncTeX, project-wide search and replace, and an assistant that can read, edit and compile your project.
+
+---
+
+## 📦 Install the desktop app
+
+Pick one. Each command installs the latest release. The `curl` and `irm` installers verify the download's SHA-256 against the release's `SHA256SUMS.txt` and stop on a mismatch.
 
 ```sh
 # macOS (Homebrew)
@@ -26,173 +47,196 @@ curl -fsSL https://github.com/Fankrits/SomeScript/releases/latest/download/insta
 irm https://github.com/Fankrits/SomeScript/releases/latest/download/install.ps1 | iex
 ```
 
-Homebrew 7 and later ask you to trust a third-party tap (`brew trust`); on an older Homebrew leave that step out.
+> Homebrew 7 and later ask you to trust a third-party tap (`brew trust`). On an older Homebrew, leave that step out.
 
 Prefer a normal installer? Download one from the [latest release](https://github.com/Fankrits/SomeScript/releases/latest):
 
-| Platform | File | Requirements |
-| :--- | :--- | :--- |
-| **macOS** (Apple Silicon and Intel) | `SomeScript-<version>-macos-universal.dmg` | macOS 12 or later |
-| **Windows** (x64) | `SomeScript-<version>-windows-x64-setup.exe` | Windows 10 or 11 |
-| **Linux** (x64) | `.AppImage` (updates itself), `.deb`, `.rpm` | glibc 2.39 or newer (Ubuntu 24.04, Debian 13, Fedora 40+) |
+| Platform                            | File                                         | Requirements                                              |
+| :---------------------------------- | :------------------------------------------- | :-------------------------------------------------------- |
+| **macOS** (Apple Silicon and Intel) | `SomeScript-<version>-macos-universal.dmg`   | macOS 12 or later                                         |
+| **Windows** (x64)                   | `SomeScript-<version>-windows-x64-setup.exe` | Windows 10 or 11                                          |
+| **Linux** (x64)                     | `.AppImage` (updates itself), `.deb`, `.rpm` | glibc 2.39 or newer (Ubuntu 24.04, Debian 13, Fedora 40+) |
 
-> Releases are **not code-signed yet**. Installing with the commands above avoids the macOS Gatekeeper and Windows SmartScreen prompts; a downloaded `.dmg` or `.exe` shows them once (macOS: right-click, then Open; Windows: More info, then Run anyway).
+> [!NOTE]
+> Releases are **not code-signed yet**. Installing with the commands above avoids the macOS Gatekeeper and Windows SmartScreen prompts. A downloaded `.dmg` or `.exe` shows them once (macOS: right-click, then Open. Windows: More info, then Run anyway).
 
-### What you get
-
-- 📁 **Projects are folders.** Choose where they live on first launch; open them in any other tool. Deleted projects wait in the trash for 7 days.
-- 📄 **The full editor**: CodeMirror, file tree, multi-file search and replace, a task board, and automatic compile a few seconds after you stop typing.
-- 🖼️ **PDF preview with SyncTeX**: click in the PDF to jump to the source and back. **Download PDF** from the dashboard compiles and saves it; **Export as ZIP** and **Import** move whole projects.
-- 🌐 **Works offline.** Tectonic fetches LaTeX packages the first time a document needs them; **Prepare for offline use** downloads the common ones up front.
-- 🤖 **Bring-your-own-key AI assistant.** Add OpenAI, Anthropic, OpenRouter, Gemini, a local model such as Ollama, or any OpenAI-compatible endpoint in **Settings**. Keys stay on your computer and are never shown again after saving.
-- 🔄 **Updates itself.** The app checks for new versions (signed, verified against a public key built into the app) and offers a one-click install. Turn the automatic check off in **Settings → About**.
-- 🔒 **Private by design.** The app talks to a server on `127.0.0.1` only. No account, no telemetry, and the only network use is package downloads, update checks and the AI provider you choose.
-
-### Uninstall
+<details>
+<summary><b>Uninstall</b></summary>
 
 - **Homebrew**: `brew uninstall --cask somescript`
 - **macOS (installer script or `.dmg`)**: delete `SomeScript.app`
-- **Linux**: `rm -rf ~/.local/share/somescript ~/.local/bin/somescript ~/.local/share/applications/somescript.desktop` (`.deb`/`.rpm`: use your package manager)
+- **Linux**: `rm -rf ~/.local/share/somescript ~/.local/bin/somescript ~/.local/share/applications/somescript.desktop` (`.deb` and `.rpm`: use your package manager)
 - **Windows**: Settings → Apps → Installed apps → SomeScript
 
-Your projects are never touched by an uninstall. The full desktop guide (architecture, build from source, testing, release process, troubleshooting) is in [`apps/tauri/README.md`](apps/tauri/README.md).
+Your projects are never touched by an uninstall.
+
+</details>
 
 ---
 
-## 🌟 Key Features (shared by both)
+## ✨ Features
 
-- 📄 **Real-Time CodeMirror Editor**: Modern, customizable text editor with LaTeX syntax highlighting (`codemirror-lang-latex`), multi-file workspace search/replace, and dark/light themes.
-- ⚡ **Tectonic Engine Compilation**: Instant LaTeX compilation without needing a bulky local TeX Live setup — bundled in the desktop app, a containerized Bun microservice in the cloud.
-- 🎯 **SyncTeX Navigation**: Seamless bidirectional jump between LaTeX source code lines and PDF visual coordinates (`synctex view` / `synctex edit`).
-- 🤖 **AI Assistant**: Integrated into the editor workspace via `@assistant-ui/react`, offering file operations (read, edit, write), project search, compiling, and Human-in-the-Loop (HITL) confirmation cards. Cloud uses the Eve agent; the desktop app uses your own provider key.
-- 🖼️ **PDF Preview**: Embedded PDF viewer built with `@embedpdf/react-pdf-viewer` supporting zooming, panning, text selection, and instant preview auto-refresh on compile.
+### Shared by both editions
+
+- 📄 **A real editor.** CodeMirror 6 with LaTeX syntax highlighting, a file tree, multi-file search and replace, dark and light themes, and a **Visual mode** that renders your LaTeX source as a WYSIWYG view.
+- ⚡ **Instant compiling.** [Tectonic](https://tectonic-typesetting.github.io/) means no multi-gigabyte TeX Live install. Bundled in the desktop app, a Bun microservice in the cloud.
+- 🎯 **SyncTeX navigation.** Click in the PDF to jump to the source, and back. Powered by the official `synctex` CLI.
+- 🖼️ **PDF preview.** Embedded [EmbedPDF](https://embedpdf.com/) viewer with zoom, pan, text selection and automatic refresh on compile.
+- 🤖 **AI assistant.** Reads, edits, writes, searches and compiles your project, and asks for confirmation before it acts (human-in-the-loop cards).
+- 🔎 **Command palette.** Fuzzy search over every action and file.
+
+### Desktop only
+
+- 📁 **Projects are folders.** Choose where they live on first launch and open them in any other tool. Deleted projects wait in the trash for 7 days.
+- 🌐 **Works offline.** Tectonic fetches LaTeX packages the first time a document needs them. **Prepare for offline use** downloads the common ones up front.
+- 🔑 **Bring-your-own-key AI.** OpenAI, Anthropic, OpenRouter, Gemini, a local model such as Ollama, or any OpenAI-compatible endpoint. Keys stay on your computer and are never shown again after saving.
+- 🔄 **Updates itself.** Signed releases, verified against a public key built into the app. One-click install, and you can turn the automatic check off in **Settings → About**.
+- 🔒 **Private by design.** The app talks to a server on `127.0.0.1` only. No account, no telemetry. The only network use is package downloads, update checks and the AI provider you choose.
 
 ### Cloud only
 
-- 🔒 **Workspace Authentication & Security**: Clerk-authenticated dashboard with multi-tenant workspace isolation and database-backed project authorization.
-- 💳 **Stripe Billing & Quotas**: Tiered subscriptions (Pro/Team) and AI token/credit quota tracking.
-- 🐳 **Cloud-Native & Docker Ready**: Pre-configured Docker Compose setup powering PostgreSQL, Redis caching & rate limiting, and RustFS (S3-compatible storage).
+- 🏢 **Workspaces and auth.** Clerk-authenticated dashboard with multi-tenant isolation and database-backed project authorisation.
+- 💳 **Billing and quotas.** Stripe subscriptions (Pro and Team) with AI credit tracking.
+- 🐳 **Docker-ready.** Compose file for PostgreSQL, Redis (caching and rate limiting) and RustFS (S3-compatible storage).
 
 ---
 
-## 📂 Repository & Monorepo Structure
+## 🏗️ Architecture
 
-This monorepo is managed using **Bun** (v1.3.14) and **Turborepo**:
+The desktop app **does not fork the editor**. Vite aliases `@/` to `apps/editor`, so both products compile the same UI source, and the desktop build re-implements the editor's `/api/*` routes in Rust.
+
+```mermaid
+flowchart LR
+  subgraph Cloud
+    web["apps/web<br/>site, auth, billing"] --> editor["apps/editor<br/>Next.js editor"]
+    editor --> compiler["apps/compiler<br/>Bun + Tectonic + SyncTeX"]
+    editor --> store[("Postgres · Redis · S3")]
+  end
+  subgraph Desktop
+    tauri["apps/tauri<br/>Tauri v2 + Rust API"] -. "same UI source" .-> editor
+    tauri --> tectonic["bundled Tectonic"]
+    tauri --> fs[("project folders")]
+  end
+```
+
+| App                                        | Port         | Role                                                                 | Stack                                                      |
+| :----------------------------------------- | :----------- | :------------------------------------------------------------------- | :--------------------------------------------------------- |
+| [`apps/tauri`](apps/tauri)                 | `1420` (dev) | Desktop app: project library, editor, bring-your-own-key AI, updater | Tauri v2, Rust (axum), Vite, React                         |
+| [`apps/web`](apps/web)                     | `3000`       | Landing page, dashboard, project management, Stripe                  | Next.js 16, Clerk, Drizzle ORM, Tailwind CSS               |
+| [`apps/compiler`](apps/compiler)           | `3001`       | Compiles TeX to PDF with differential file sync and Redis caching    | Bun, Tectonic, SyncTeX, Redis                              |
+| [`apps/editor`](apps/editor)               | `3002`       | Core editor: file tree, PDF viewer, SyncTeX, Eve AI chat             | Next.js 16, CodeMirror, `@embedpdf`, `@assistant-ui/react` |
+| [`apps/docs`](apps/docs)                   | `3003`       | Documentation site                                                   | Nuxt, Docus, KaTeX                                         |
+| [`apps/collaboration`](apps/collaboration) | n/a          | Real-time collaboration service                                      | Hocuspocus (Yjs) on Bun                                    |
+
+<details>
+<summary><b>Repository layout</b></summary>
 
 ```
 .
-├── apps/
-│   ├── tauri/      # Tauri v2 + Rust - SomeScript Desktop (reuses the editor's UI, re-implements its /api in Rust)
-│   ├── web/        # Next.js 16 - Marketing site, Clerk auth, workspace dashboard, Stripe billing
-│   ├── editor/     # Next.js 16 - Core LaTeX IDE, CodeMirror editor, PDF preview, Eve AI assistant
-│   ├── compiler/   # Bun microservice - Tectonic & SyncTeX LaTeX compilation engine
-│   └── docs/       # Nuxt/Docus - Project documentation site
-├── Casks/          # Homebrew cask for the desktop app (the tap is this repository)
-├── docs/           # CI/CD and release documentation
-├── openwiki/       # In-repo developer documentation wiki
-├── docker-compose.yml # PostgreSQL, Redis, RustFS (S3), and Compiler service definitions
-└── package.json    # Root workspace configuration
+├── apps/            # tauri, web, editor, compiler, docs, collaboration
+├── Casks/           # Homebrew cask for the desktop app (the tap is this repository)
+├── docs/            # CI/CD and release documentation
+├── openwiki/        # In-repo developer wiki
+├── docker-compose.yml   # PostgreSQL, Redis, RustFS (S3) and compiler for local development
+└── package.json     # Bun workspace root (Turborepo)
 ```
 
-### Application Surface Breakdown
+</details>
 
-| Area | Port | Description | Tech Stack |
-| :--- | :--- | :--- | :--- |
-| **Desktop (`apps/tauri`)** | `:1420` (dev) | Free local app: project library, the editor, bring-your-own-key AI, in-app updates | Tauri v2, Rust (axum), Vite, React, Tectonic |
-| **Web (`apps/web`)** | `:3000` | Landing page, workspace dashboard, project management, Stripe checkout & webhooks | Next.js 16, Clerk, Drizzle ORM, Stripe, Tailwind CSS |
-| **Compiler (`apps/compiler`)** | `:3001` | Microservice compiling TeX sources to PDF via Tectonic with differential file sync & Redis caching | Bun, Tectonic, SyncTeX CLI, Redis |
-| **Editor (`apps/editor`)** | `:3002` | Core LaTeX workspace editor with file tree, PDF viewer, SyncTeX, and Eve AI Chat | Next.js 16, CodeMirror, `@embedpdf`, `@assistant-ui/react` |
-| **Docs (`apps/docs`)** | `:3003` | Documentation website | Nuxt, Docus, KaTeX |
+<details>
+<summary><b>Tech stack</b></summary>
 
-The desktop app does not fork the editor: Vite aliases `@/` to `apps/editor`, so both products compile the same source. See [`apps/tauri/README.md`](apps/tauri/README.md) before changing anything in `apps/editor` that calls an `/api` route.
+- **Runtime and tooling**: [Bun](https://bun.sh/) 1.4.5, Node 26, [Turborepo](https://turbo.build/)
+- **Desktop**: [Tauri v2](https://tauri.app/), Rust ([axum](https://github.com/tokio-rs/axum))
+- **Frontend**: [Next.js 16](https://nextjs.org/) (App Router), [React 19](https://react.dev/), [Nuxt](https://nuxt.com/)
+- **LaTeX**: [Tectonic](https://tectonic-typesetting.github.io/), [SyncTeX](https://github.com/jlaurens/synctex)
+- **Editor and PDF**: [CodeMirror 6](https://codemirror.net/), [EmbedPDF](https://embedpdf.com/)
+- **AI**: [`@assistant-ui/react`](https://assistant-ui.com/), Vercel AI SDK, Eve (cloud). A provider-agnostic Rust agent loop (desktop)
+- **Data**: PostgreSQL (Drizzle ORM), Redis, RustFS (S3-compatible)
+- **Auth and billing**: Clerk, Stripe
 
----
-
-## 🛠️ Tech Stack
-
-- **Core & Runtime**: [Bun](https://bun.sh/) (v1.3.14), [Turborepo](https://turbo.build/)
-- **Desktop**: [Tauri v2](https://tauri.app/), Rust ([axum](https://github.com/tokio-rs/axum)), Tauri updater
-- **Frontend Frameworks**: [Next.js 16](https://nextjs.org/) (App Router), [React 19](https://react.dev/), [Nuxt](https://nuxt.com/)
-- **LaTeX Engine**: [Tectonic](https://tectonic-typesetting.github.io/), [SyncTeX](https://github.com/jlaurens/synctex)
-- **Editor & PDF Viewer**: [CodeMirror 6](https://codemirror.net/), [`@embedpdf/react-pdf-viewer`](https://embedpdf.com/)
-- **AI Integration**: [`@assistant-ui/react`](https://assistant-ui.com/), Vercel AI SDK, Eve Framework (cloud); provider-agnostic Rust agent loop (desktop)
-- **Database & Storage**: PostgreSQL (Drizzle ORM), Redis, RustFS (S3-compatible API)
-- **Auth & Billing**: Clerk Auth, Stripe
+</details>
 
 ---
 
-## 🚀 Getting Started (developers)
+## 🚀 Development
 
-### Prerequisites
-
-- **Bun**: `v1.3.14` (pinned in `package.json`)
-- **Cloud apps**: Docker & Docker Compose for PostgreSQL, Redis, RustFS S3, and the Compiler service
-- **Desktop app**: a stable [Rust](https://rustup.rs/) toolchain, plus the [Tauri system dependencies](https://v2.tauri.app/start/prerequisites/) for your OS
-
-```bash
+```sh
 git clone https://github.com/Fankrits/SomeScript.git
 cd SomeScript
 bun install
 ```
 
+**Prerequisites:** [Bun](https://bun.sh/) `1.4.5`. For the cloud apps, Docker and Docker Compose. For the desktop app, a stable [Rust](https://rustup.rs/) toolchain and the [Tauri system dependencies](https://v2.tauri.app/start/prerequisites/) for your OS.
+
 ### Desktop app
 
-```bash
+```sh
 cd apps/tauri
 bun run desktop:sidecars   # downloads Tectonic (checksum-verified) and builds SyncTeX
 bun run tauri dev          # Vite on :1420, Rust API on :1430, native window
 ```
 
-No accounts or environment variables are needed. Checks before a pull request:
+No accounts or environment variables needed. Before a pull request:
 
-```bash
+```sh
 cd apps/tauri && bun run typecheck && bun run lint && bun run format:check && bun run web:build && bun test
 cd apps/tauri/src-tauri && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 ```
 
-End-to-end tests, building installers, and the release process are covered in [`apps/tauri/README.md`](apps/tauri/README.md) and [`docs/ci-cd.md`](docs/ci-cd.md).
+> [!IMPORTANT]
+> If you add a Next.js or Clerk import, or an `/api` call, to the editor's client code, give it a shim or a Rust route. `bun run web:build && bun test` in `apps/tauri` fails and names the path if you forget.
 
 ### Cloud platform
 
-Spin up PostgreSQL, Redis, RustFS (S3), and the Tectonic Compiler container, then start the apps:
-
-```bash
-docker compose up -d
-bun dev
+```sh
+docker compose up -d   # PostgreSQL, Redis, RustFS, compiler
+bun dev                # web on :3000, editor on :3002
 ```
 
-This starts:
-- **Web App**: `http://localhost:3000`
-- **Editor App**: `http://localhost:3002`
+Run services on their own:
 
-You can also run services independently:
-
-```bash
-# Web application (Landing & Dashboard)
-cd apps/web && bun dev
-
-# Compiler microservice
-cd apps/compiler && bun --watch index.ts
-
-# Editor application
-cd apps/editor && bun dev
-
-# Documentation site
-cd apps/docs && bun dev
+```sh
+cd apps/web && bun dev                       # landing page and dashboard
+cd apps/editor && bun dev                    # editor
+cd apps/compiler && bun --watch index.ts     # compiler microservice
+cd apps/docs && bun dev                      # documentation site
 ```
+
+Every check CI runs, as a command you can run locally, is listed in [`docs/ci-cd.md`](docs/ci-cd.md).
 
 ---
 
-## 📚 Documentation & OpenWiki
+## 📚 Documentation
 
-- 🖥️ [Desktop app guide](apps/tauri/README.md) — install, how it works, first-run setup, AI assistant, updates, security model, building and releasing.
-- 🚦 [CI/CD](docs/ci-cd.md) — workflows, required checks, release secrets, and how to run every check locally.
-- 📖 [OpenWiki Quickstart](openwiki/quickstart.md) — Architectural overview, request flows, storage abstractions, and navigation links.
-- 🏗️ [Architecture](openwiki/architecture.md) — System boundaries and database schema.
-- ⚙️ [Operations & Compilation Pipeline](openwiki/operations.md) — Compilation pipeline, differential syncing, and S3 file storage.
+|                                                  |                                                                                         |
+| :----------------------------------------------- | :-------------------------------------------------------------------------------------- |
+| 🖥️ [Desktop app guide](apps/tauri/README.md)     | Install, first-run setup, AI assistant, updates, security model, building and releasing |
+| 🚦 [CI/CD](docs/ci-cd.md)                        | Workflows, required checks, release secrets, running every check locally                |
+| 📖 [OpenWiki quickstart](openwiki/quickstart.md) | Architecture overview, request flows, storage abstractions                              |
+| 🏗️ [Architecture](openwiki/architecture.md)      | System boundaries and database schema                                                   |
+| ⚙️ [Operations](openwiki/operations.md)          | Compile pipeline, differential sync, S3 file storage                                    |
 
 ---
+
+## 🤝 Contributing
+
+Issues and pull requests are welcome. Run the checks above before you open a PR. By submitting a contribution you agree it is licensed under the Apache License 2.0, as described in section 5 of the [license](LICENSE).
 
 ## 📜 License
 
-Private codebase. All rights reserved.
+SomeScript is licensed under the [Apache License, Version 2.0](LICENSE).
+
+```
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+```
+
+Third-party software bundled with the desktop app (Tectonic, SyncTeX and others) keeps its own license. They are listed in [`apps/tauri/src-tauri/THIRD_PARTY_LICENSES.md`](apps/tauri/src-tauri/THIRD_PARTY_LICENSES.md).
+
+<div align="center">
+<sub>Built with Tauri, Next.js, Rust and Bun.</sub>
+</div>

@@ -1,6 +1,7 @@
 {
   "name": "docs",
   "private": true,
+  "license": "Apache-2.0",
   "scripts": {
     "dev": "nuxt dev -p 3003 --extends docus",
     "build": "nuxt build --extends docus",

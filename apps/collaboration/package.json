@@ -2,6 +2,7 @@
   "name": "collaboration",
   "version": "0.1.0",
   "private": true,
+  "license": "Apache-2.0",
   "scripts": {
     "dev": "bun run server.ts",
     "start": "bun run server.ts",

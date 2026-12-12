@@ -2,6 +2,7 @@
   "name": "web",
   "version": "0.1.0",
   "private": true,
+  "license": "Apache-2.0",
   "scripts": {
     "dev": "lsof -ti:3000 | xargs kill 2>/dev/null; next dev -p 3000",
     "build": "case \"$VERCEL_ENV\" in production|preview) drizzle-kit migrate ;; esac && next build",
