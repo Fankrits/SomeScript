@@ -24,6 +24,9 @@ pub fn init_tls() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
         // Err means another provider is already installed, which is just as good.
+        // rustls 0.23.48 deprecated ring::default_provider() for lacking post-quantum key
+        // exchange; ring stays intentional here (see Cargo.toml: avoids cmake/NASM on Windows).
+        #[allow(deprecated)]
         let _ = rustls::crypto::ring::default_provider().install_default();
     });
 }

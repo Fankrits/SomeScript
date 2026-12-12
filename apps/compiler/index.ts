@@ -294,17 +294,21 @@ try {
               const onAbort = () => child.kill();
               req.signal.addEventListener("abort", onAbort);
 
-              child.stdout.on("data", (data) => {
-                writer.write(encoder.encode(data.toString()));
-              });
-
-              child.stderr.on("data", (data) => {
-                writer.write(encoder.encode(data.toString()));
-              });
+              // A cache-only run (-C) that cannot fetch a .bst/.bib resource makes
+              // BibTeX fail yet Tectonic still exits 0 and emits a PDF without
+              // references. Treat that as a failure so the caller retries online.
+              let bibtexFailed = false;
+              const onData = (data: Buffer) => {
+                const text = data.toString();
+                if (text.includes("errors were issued by BibTeX")) bibtexFailed = true;
+                writer.write(encoder.encode(text));
+              };
+              child.stdout.on("data", onData);
+              child.stderr.on("data", onData);
 
               child.on("close", (code) => {
                 req.signal.removeEventListener("abort", onAbort);
-                resolve(code ?? -1);
+                resolve(code === 0 && bibtexFailed && args.includes("-C") ? -2 : (code ?? -1));
               });
 
               child.on("error", (err) => {
@@ -441,17 +445,19 @@ try {
               const onAbort = () => child.kill();
               req.signal.addEventListener("abort", onAbort);
 
-              child.stdout.on("data", (data) => {
-                logs += data.toString();
-              });
-
-              child.stderr.on("data", (data) => {
-                logs += data.toString();
-              });
+              // Same cache-only BibTeX false success as the local runner above.
+              let bibtexFailed = false;
+              const onData = (data: Buffer) => {
+                const text = data.toString();
+                if (text.includes("errors were issued by BibTeX")) bibtexFailed = true;
+                logs += text;
+              };
+              child.stdout.on("data", onData);
+              child.stderr.on("data", onData);
 
               child.on("close", (code) => {
                 req.signal.removeEventListener("abort", onAbort);
-                resolve(code ?? -1);
+                resolve(code === 0 && bibtexFailed && args.includes("-C") ? -2 : (code ?? -1));
               });
 
               child.on("error", (err) => {

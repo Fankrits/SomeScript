@@ -3,8 +3,8 @@ import type { NextConfig } from "next";
 import path from "path";
 
 const cspHeader = `
-  default-src 'self' 'unsafe-eval' 'unsafe-inline' blob: data: https:;
-  script-src 'self' 'unsafe-eval' 'unsafe-inline' blob: https:;
+  default-src 'self' 'unsafe-eval' 'wasm-unsafe-eval' 'unsafe-inline' blob: data: https:;
+  script-src 'self' 'unsafe-eval' 'wasm-unsafe-eval' 'unsafe-inline' blob: https:;
   style-src 'self' 'unsafe-inline' https:;
   img-src 'self' blob: data: https:;
   font-src 'self' data: https:;

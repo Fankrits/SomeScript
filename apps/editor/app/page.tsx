@@ -78,7 +78,7 @@ import { parseCompileErrors, type CompileError } from "@/lib/compile-errors";
 import { trackEvent, upgradeSession } from "@/components/analytics/clarity";
 import nextDynamic from "next/dynamic";
 
-// The PDF stack (embedpdf + the ~3.5MB pdfium.wasm it fetches from the CDN) is only
+// The PDF stack (@embedpdf/react + @embedpdf/engine WASM/worker bundle) is only
 // needed once a compile produces a PDF, so it stays out of the initial editor bundle.
 const PdfPreview = nextDynamic(() => import("@/components/editor/pdf-preview"), {
   ssr: false,
@@ -152,6 +152,12 @@ const LayoutIconRight = ({ active }: { active: boolean }) => (
 import CodeMirror, { EditorView, type ViewUpdate } from "@uiw/react-codemirror";
 import { undo, redo, undoDepth, redoDepth, selectAll } from "@codemirror/commands";
 import { wrapInsert, activeFormats } from "@/lib/latex-insert";
+import {
+  getListKind,
+  getParagraphStyle,
+  type ListKind,
+  type ParagraphStyle,
+} from "@/lib/visual-latex/commands";
 import { getLatexOutline } from "@/lib/latex-outline";
 import { OutlinePanel } from "@/components/editor/outline-panel";
 import { EditorToolbar } from "@/components/editor/editor-toolbar";
@@ -162,6 +168,14 @@ import { useCodeMirrorExtensions } from "@/hooks/use-codemirror-extensions";
 import { useIsMobile } from "@/hooks/use-mobile";
 import Image from "next/image";
 
+import { Checkbox } from "@/components/ui/checkbox";
+import {
+  ResponsiveDialog,
+  ResponsiveDialogContent,
+  ResponsiveDialogDescription,
+  ResponsiveDialogHeader,
+  ResponsiveDialogTitle,
+} from "@/components/ui/responsive-dialog";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import {
   Select,
@@ -171,6 +185,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { pickDetectedMainFile } from "@/lib/main-file";
+import { resolveImageUrl } from "@/lib/visual-image-resolver";
 import {
   fetchThreadIndex,
   saveThreadIndex,
@@ -296,11 +311,10 @@ const SIDEBAR_TABS = [
   { id: "chat", label: "Agent", Icon: Sparkles },
   { id: "search", label: "Search", Icon: Search },
   { id: "tasks", label: "Tasks", Icon: ListTodoIcon },
-  { id: "settings", label: "Settings", Icon: Settings },
 ] as const;
 
 function getLanguageFromPath(filePath: string): string {
-  const ext = filePath.split(".").pop();
+  const ext = filePath.split(".").pop()?.toLowerCase();
   switch (ext) {
     case "ts":
     case "tsx":
@@ -449,7 +463,7 @@ const Example = () => {
   const [pdfUrl, setPdfUrl] = useState<string | null>(null);
   // Latches true the first time a PDF is available and never goes back — see
   // the pdfPreviewPane render below for why: unmounting PdfPreview tears down
-  // and respawns its pdfium engine (a WebWorker + a ~3.5MB wasm reload), and
+  // its Viewer kernel and cancels pending renders, and
   // pdfUrl goes back to null on nearly every non-PDF file selection, so
   // gating the mount on pdfUrl itself thrashes the engine on normal browsing.
   const [hasShownPdf, setHasShownPdf] = useState(false);
@@ -486,9 +500,8 @@ const Example = () => {
 
   // Sidebar states
   const [isLeftSidebarOpen, setIsLeftSidebarOpen] = useState<boolean>(true);
-  const [activeTab, setActiveTab] = useState<"files" | "search" | "chat" | "tasks" | "settings">(
-    "files",
-  );
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState<"files" | "search" | "chat" | "tasks">("files");
   const [paletteOpen, setPaletteOpen] = useState<boolean>(false);
 
   // Gates the skeleton: false until mounted + layout restored from localStorage (SSR-safe).
@@ -533,6 +546,7 @@ const Example = () => {
     foldingEnabled: boolean;
     autocompleteEnabled: boolean;
     bracketMatchingEnabled: boolean;
+    visualModeEnabled: boolean;
     autoCompileEnabled: boolean;
   }>({
     mainFilePath: "main.tex",
@@ -542,6 +556,7 @@ const Example = () => {
     foldingEnabled: true,
     autocompleteEnabled: true,
     bracketMatchingEnabled: true,
+    visualModeEnabled: false,
     autoCompileEnabled: true,
   });
 
@@ -647,10 +662,44 @@ const Example = () => {
     if (collabEnabled && selectedPath) collab.setActiveFile(selectedPath);
   }, [collabEnabled, selectedPath, collab]);
 
-  const extensions = useCodeMirrorExtensions(settings, currentLanguage, {
-    ytext: boundYText,
-    awareness: contentBound ? collab.provider?.awareness : undefined,
-  });
+  const isTexFile = selectedPath.toLowerCase().endsWith(".tex");
+  const projectFilePaths = useMemo(() => {
+    const out: string[] = [];
+    const walk = (nodes: FileNode[]) => {
+      for (const n of nodes) {
+        if (n.isDir) walk(n.children ?? []);
+        else out.push(n.path);
+      }
+    };
+    walk(fileTree);
+    return out;
+  }, [fileTree]);
+  // Stable identity on purpose: a new function would rebuild every extension,
+  // yCollab included (new UndoManager = lost undo history), and refreshWorkspace
+  // replaces fileTree after every save/compile. The visual plugin calls this on
+  // each decoration rebuild, so it picks up the latest tree from the ref.
+  const imageCtxRef = useRef({ selectedPath, projectFilePaths, projectId, mainFilePath: "" });
+  useEffect(() => {
+    imageCtxRef.current = {
+      selectedPath,
+      projectFilePaths,
+      projectId,
+      mainFilePath: settings.mainFilePath,
+    };
+  }, [selectedPath, projectFilePaths, projectId, settings.mainFilePath]);
+  const resolveImage = useCallback((src: string) => {
+    const { selectedPath: doc, projectFilePaths: files, ...opts } = imageCtxRef.current;
+    return resolveImageUrl(src, doc, files, opts);
+  }, []);
+  const extensions = useCodeMirrorExtensions(
+    settings,
+    currentLanguage,
+    {
+      ytext: boundYText,
+      awareness: contentBound ? collab.provider?.awareness : undefined,
+    },
+    { resolveImage },
+  );
 
   useEffect(() => {
     if (pendingLineJump && selectedPath === pendingLineJump.path && editorViewRef.current) {
@@ -739,6 +788,7 @@ const Example = () => {
         foldingEnabled: prefs.foldingEnabled,
         autocompleteEnabled: prefs.autocompleteEnabled,
         bracketMatchingEnabled: prefs.bracketMatchingEnabled,
+        visualModeEnabled: prefs.visualModeEnabled,
         autoCompileEnabled: prefs.autoCompileEnabled,
       }));
       setInitialPrefs(prefs);
@@ -827,6 +877,7 @@ const Example = () => {
           foldingEnabled: newSettings.foldingEnabled,
           autocompleteEnabled: newSettings.autocompleteEnabled,
           bracketMatchingEnabled: newSettings.bracketMatchingEnabled,
+          visualModeEnabled: newSettings.visualModeEnabled,
           autoCompileEnabled: newSettings.autoCompileEnabled,
         });
       }
@@ -850,6 +901,10 @@ const Example = () => {
     },
     [projectId, collab],
   );
+
+  const handleToggleVisualMode = useCallback(() => {
+    saveSettings({ ...settings, visualModeEnabled: !settings.visualModeEnabled });
+  }, [settings, saveSettings]);
 
   // Recursively collect all .tex files in project
   const getTexFiles = useCallback((nodes: FileNode[]): string[] => {
@@ -1048,6 +1103,8 @@ const Example = () => {
   // Comma-joined formats the caret sits inside (e.g. "bold,math"); a stable string
   // so React skips re-rendering the toolbar when the format context is unchanged.
   const [activeFormatKey, setActiveFormatKey] = useState<string>("");
+  const [paragraphStyle, setParagraphStyle] = useState<ParagraphStyle>("normal");
+  const [listKind, setListKind] = useState<ListKind | null>(null);
 
   const handleUpdate = useCallback(
     (update: ViewUpdate) => {
@@ -1057,6 +1114,8 @@ const Example = () => {
           setCanUndo(undoDepth(view.state) > 0);
           setCanRedo(redoDepth(view.state) > 0);
           setActiveFormatKey(activeFormats(view.state));
+          setParagraphStyle(getParagraphStyle(view.state));
+          setListKind(getListKind(view.state));
           // Publish our live caret into awareness so peers can jump to it.
           if (contentBound) {
             const { anchor, head } = view.state.selection.main;
@@ -1906,8 +1965,8 @@ const Example = () => {
   );
 
   const handleUploadFiles = useCallback(
-    async (files: FileList, targetDir: string) => {
-      if (isUploading) return;
+    async (files: FileList, targetDir: string): Promise<string[]> => {
+      if (isUploading) return [];
       setIsUploading(true);
 
       const formData = new FormData();
@@ -1921,17 +1980,25 @@ const Example = () => {
         if (data.success) {
           collab.notifyFileTreeChanged();
           void refreshWorkspace();
+          return Array.isArray(data.saved) ? (data.saved as string[]) : [];
         } else {
           toast.error(data.error || "Failed to upload files");
+          return [];
         }
       } catch (err) {
         console.error("Failed to upload files", err);
         toast.error("Failed to upload files");
+        return [];
       } finally {
         setIsUploading(false);
       }
     },
     [projectId, refreshWorkspace, isUploading, collab],
+  );
+
+  const handleUploadImage = useCallback(
+    (files: FileList) => handleUploadFiles(files, ""),
+    [handleUploadFiles],
   );
 
   // Autosave useEffect with debounce
@@ -2486,7 +2553,15 @@ const Example = () => {
           canRedo={canRedo}
           tooltipsEnabled={true}
           active={activeFormatKey}
-          onOpenPalette={() => setPaletteOpen(true)}
+          visualModeEnabled={settings.visualModeEnabled}
+          isTexFile={isTexFile}
+          onToggleVisualMode={handleToggleVisualMode}
+          view={editorView}
+          paragraphStyle={paragraphStyle}
+          listKind={listKind}
+          projectId={projectId}
+          projectFilePaths={projectFilePaths}
+          onUploadImage={handleUploadImage}
           collaborators={collab.collaborators}
         />
       )}
@@ -2541,6 +2616,9 @@ const Example = () => {
                     // eslint-disable-next-line react-hooks/immutability -- storing the imperative CodeMirror EditorView handle in a ref
                     editorViewRef.current = view;
                     setEditorView(view);
+                    setActiveFormatKey(activeFormats(view.state));
+                    setParagraphStyle(getParagraphStyle(view.state));
+                    setListKind(getListKind(view.state));
                   }}
                   onUpdate={handleUpdate}
                   className="absolute inset-0 w-full h-full text-sm font-mono border-none focus:outline-none"
@@ -2663,7 +2741,7 @@ const Example = () => {
   return (
     <div className="relative flex flex-col h-screen w-screen bg-background overflow-hidden">
       {/* Top Header */}
-      <header className="flex items-center justify-between gap-2 border-b px-2 sm:px-4 h-14 bg-background z-30">
+      <header className="flex items-center justify-between gap-2 border-b px-2 sm:px-4 h-14 bg-background z-30 xl:grid xl:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
         <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
           <div className="flex items-center gap-2.5 shrink-0" aria-label="SomeScript Editor">
             <Image src="/icon.svg" alt="" width={28} height={28} className="size-7" priority />
@@ -2703,8 +2781,20 @@ const Example = () => {
           </nav>
         </div>
 
+        {/* Command palette trigger: centered on xl+, between the two clusters below */}
+        <button
+          type="button"
+          onClick={() => setPaletteOpen(true)}
+          aria-label="Search commands"
+          title="Search commands and symbols (⌘K)"
+          className="flex items-center gap-1.5 h-7 px-2.5 rounded-full border border-border/60 bg-muted/30 text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors shrink-0 cursor-pointer"
+        >
+          <Search className="size-3.5 shrink-0" />
+          <span className="hidden sm:inline">Search</span>
+        </button>
+
         {/* Top Header Right Controls */}
-        <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-3 shrink-0 xl:justify-self-end">
           {/* Active Collaborators Avatars in Top Header next to Compile */}
           {collab.collaborators.length > 0 && (
             <div className="flex items-center gap-1.5 pl-1 pr-2 border-r border-border/50">
@@ -2863,13 +2953,258 @@ const Example = () => {
               <LayoutIconRight active={isMobile ? mobileView === "pdf" : !isPdfCollapsed} />
             </button>
           </div>
+          <button
+            onClick={() => setIsSettingsOpen(true)}
+            className="flex size-[36px] items-center justify-center rounded-md border hover:bg-muted cursor-pointer transition-colors text-muted-foreground hover:text-foreground shrink-0"
+            title="Project Settings"
+            aria-label="Project Settings"
+          >
+            <Settings className="size-4" />
+          </button>
         </div>
       </header>
+
+      <ResponsiveDialog open={isSettingsOpen} onOpenChange={setIsSettingsOpen}>
+        <ResponsiveDialogContent className="max-h-[85dvh] sm:max-w-xl sm:grid-rows-[auto_minmax(0,1fr)] lg:max-w-2xl">
+          <ResponsiveDialogHeader>
+            <ResponsiveDialogTitle>Project Settings</ResponsiveDialogTitle>
+            <ResponsiveDialogDescription className="sr-only">
+              Compiler and editor preferences for this project.
+            </ResponsiveDialogDescription>
+          </ResponsiveDialogHeader>
+          <div className="min-h-0 flex-1 space-y-4.5 overflow-x-hidden overflow-y-auto overscroll-contain px-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            {/* Main File Selector */}
+            <div className="space-y-1.5 flex flex-col">
+              <div className="text-xs font-semibold text-muted-foreground">Main Entry File</div>
+              <div className="text-[11px] text-muted-foreground leading-relaxed">
+                Choose the main LaTeX document to run when compiling.
+              </div>
+              <Select
+                value={settings.mainFilePath}
+                onValueChange={(val) => saveSettings({ ...settings, mainFilePath: val })}
+              >
+                <SelectTrigger className="w-full text-xs h-8 justify-between bg-background border border-border">
+                  <SelectValue placeholder="Select main file" />
+                </SelectTrigger>
+                <SelectContent className="z-[999]">
+                  {getTexFiles(fileTree).length === 0 ? (
+                    <SelectItem value="none" disabled>
+                      No .tex files found
+                    </SelectItem>
+                  ) : (
+                    getTexFiles(fileTree).map((path) => (
+                      <SelectItem key={path} value={path}>
+                        {path}
+                      </SelectItem>
+                    ))
+                  )}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <hr className="border-border/60" />
+
+            {/* Compiler Engine */}
+            <div className="space-y-1.5 flex flex-col">
+              <div className="text-xs font-semibold text-muted-foreground">
+                LaTeX Compiler Engine
+              </div>
+              <div className="text-[11px] text-muted-foreground leading-relaxed">
+                Select the build engine used to compile your documents.
+              </div>
+              <Select
+                value={settings.compilerEngine}
+                onValueChange={(val) => saveSettings({ ...settings, compilerEngine: val })}
+              >
+                <SelectTrigger className="w-full text-xs h-8 justify-between bg-background border border-border">
+                  <SelectValue placeholder="Select compiler engine" />
+                </SelectTrigger>
+                <SelectContent className="z-[999]">
+                  <SelectItem value="tectonic">Tectonic (Auto-selects Engine)</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
+            <hr className="border-border/60" />
+
+            {/* Tooltip feature toggle */}
+            <div className="flex items-start justify-between gap-3">
+              <div className="space-y-0.5">
+                <label
+                  htmlFor="tooltips-enabled"
+                  className="text-xs font-semibold text-muted-foreground"
+                >
+                  Editor Tooltips
+                </label>
+                <div className="text-[11px] text-muted-foreground leading-relaxed">
+                  Toggle hover assistance tooltips for LaTeX commands in the code editor.
+                </div>
+              </div>
+              <Checkbox
+                id="tooltips-enabled"
+                checked={settings.tooltipsEnabled}
+                onCheckedChange={(v) => saveSettings({ ...settings, tooltipsEnabled: v === true })}
+                className="mt-0.5"
+              />
+            </div>
+
+            <hr className="border-border/60" />
+
+            <div className="flex items-start justify-between gap-3">
+              <div className="space-y-0.5">
+                <label
+                  htmlFor="vim-mode-toggle"
+                  className="text-xs font-semibold text-muted-foreground"
+                >
+                  Vim Keybindings
+                </label>
+                <div className="text-[11px] text-muted-foreground leading-relaxed">
+                  Enable Vim keybindings and modal editing in the code editor.
+                </div>
+              </div>
+              <Checkbox
+                id="vim-mode-toggle"
+                checked={settings.vimModeEnabled}
+                onCheckedChange={(v) => saveSettings({ ...settings, vimModeEnabled: v === true })}
+                className="mt-0.5"
+              />
+            </div>
+
+            <hr className="border-border/60" />
+
+            <div className="flex items-start justify-between gap-3">
+              <div className="space-y-0.5">
+                <label
+                  htmlFor="folding-toggle"
+                  className="text-xs font-semibold text-muted-foreground"
+                >
+                  Code Folding
+                </label>
+                <div className="text-[11px] text-muted-foreground leading-relaxed">
+                  Enable code folding gutters to collapse sections and blocks.
+                </div>
+              </div>
+              <Checkbox
+                id="folding-toggle"
+                checked={settings.foldingEnabled}
+                onCheckedChange={(v) => saveSettings({ ...settings, foldingEnabled: v === true })}
+                className="mt-0.5"
+              />
+            </div>
+
+            <hr className="border-border/60" />
+
+            <div className="flex items-start justify-between gap-3">
+              <div className="space-y-0.5">
+                <label
+                  htmlFor="autocomplete-toggle"
+                  className="text-xs font-semibold text-muted-foreground"
+                >
+                  Autocompletion
+                </label>
+                <div className="text-[11px] text-muted-foreground leading-relaxed">
+                  Enable automatic code completion and suggestions.
+                </div>
+              </div>
+              <Checkbox
+                id="autocomplete-toggle"
+                checked={settings.autocompleteEnabled}
+                onCheckedChange={(v) =>
+                  saveSettings({ ...settings, autocompleteEnabled: v === true })
+                }
+                className="mt-0.5"
+              />
+            </div>
+
+            <hr className="border-border/60" />
+
+            <div className="flex items-start justify-between gap-3">
+              <div className="space-y-0.5">
+                <label
+                  htmlFor="bracket-matching-toggle"
+                  className="text-xs font-semibold text-muted-foreground"
+                >
+                  Bracket Matching
+                </label>
+                <div className="text-[11px] text-muted-foreground leading-relaxed">
+                  Enable highlighting of matching brackets, parentheses, and braces.
+                </div>
+              </div>
+              <Checkbox
+                id="bracket-matching-toggle"
+                checked={settings.bracketMatchingEnabled}
+                onCheckedChange={(v) =>
+                  saveSettings({ ...settings, bracketMatchingEnabled: v === true })
+                }
+                className="mt-0.5"
+              />
+            </div>
+
+            <hr className="border-border/60" />
+
+            <div className="flex items-start justify-between gap-3">
+              <div className="space-y-0.5">
+                <label
+                  htmlFor="auto-compile-toggle"
+                  className="text-xs font-semibold text-muted-foreground"
+                >
+                  Auto-Compile
+                </label>
+                <div className="text-[11px] text-muted-foreground leading-relaxed">
+                  Automatically compile a few seconds after you stop editing.
+                </div>
+              </div>
+              <Checkbox
+                id="auto-compile-toggle"
+                checked={settings.autoCompileEnabled}
+                onCheckedChange={(v) =>
+                  saveSettings({ ...settings, autoCompileEnabled: v === true })
+                }
+                className="mt-0.5"
+              />
+            </div>
+
+            <hr className="border-border/60" />
+
+            <div className="flex items-start justify-between gap-3">
+              <div className="space-y-0.5">
+                <label
+                  htmlFor="visual-mode-toggle"
+                  className="text-xs font-semibold text-muted-foreground"
+                >
+                  Visual Mode
+                </label>
+                <div className="text-[11px] text-muted-foreground leading-relaxed">
+                  Render headings, math, formatting, and images inline in .tex files without
+                  modifying your source.
+                </div>
+              </div>
+              <Checkbox
+                id="visual-mode-toggle"
+                checked={settings.visualModeEnabled}
+                onCheckedChange={(v) =>
+                  saveSettings({ ...settings, visualModeEnabled: v === true })
+                }
+                className="mt-0.5"
+              />
+            </div>
+          </div>
+        </ResponsiveDialogContent>
+      </ResponsiveDialog>
 
       <CommandPalette
         open={paletteOpen}
         onOpenChange={setPaletteOpen}
         onInsert={handleInsertText}
+        visualModeEnabled={settings.visualModeEnabled}
+        isTexFile={isTexFile}
+        onToggleVisualMode={handleToggleVisualMode}
+        view={editorView}
+        paragraphStyle={paragraphStyle}
+        listKind={listKind}
+        projectId={projectId}
+        projectFilePaths={projectFilePaths}
+        onUploadImage={handleUploadImage}
       />
 
       {/* Main body wrapper */}
@@ -3200,221 +3535,6 @@ const Example = () => {
           </div>
 
           <div
-            id="sidebar-panel-settings"
-            role="tabpanel"
-            aria-labelledby="sidebar-tab-settings"
-            className={cn(
-              "flex-1 flex flex-col overflow-hidden bg-background",
-              activeTab !== "settings" && "hidden",
-            )}
-          >
-            <div className="border-b px-3 h-10 flex items-center justify-between bg-muted/5 select-none shrink-0">
-              <span className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">
-                Project Settings
-              </span>
-            </div>
-
-            <div className="flex-1 overflow-auto p-4 space-y-4.5">
-              {/* Main File Selector */}
-              <div className="space-y-1.5 flex flex-col">
-                <div className="text-xs font-semibold text-muted-foreground">Main Entry File</div>
-                <div className="text-[11px] text-muted-foreground leading-relaxed">
-                  Choose the main LaTeX document to run when compiling.
-                </div>
-                <Select
-                  value={settings.mainFilePath}
-                  onValueChange={(val) => saveSettings({ ...settings, mainFilePath: val })}
-                >
-                  <SelectTrigger className="w-full text-xs h-8 justify-between bg-background border border-border">
-                    <SelectValue placeholder="Select main file" />
-                  </SelectTrigger>
-                  <SelectContent className="z-[999]">
-                    {getTexFiles(fileTree).length === 0 ? (
-                      <SelectItem value="none" disabled>
-                        No .tex files found
-                      </SelectItem>
-                    ) : (
-                      getTexFiles(fileTree).map((path) => (
-                        <SelectItem key={path} value={path}>
-                          {path}
-                        </SelectItem>
-                      ))
-                    )}
-                  </SelectContent>
-                </Select>
-              </div>
-
-              <hr className="border-border/60" />
-
-              {/* Compiler Engine */}
-              <div className="space-y-1.5 flex flex-col">
-                <div className="text-xs font-semibold text-muted-foreground">
-                  LaTeX Compiler Engine
-                </div>
-                <div className="text-[11px] text-muted-foreground leading-relaxed">
-                  Select the build engine used to compile your documents.
-                </div>
-                <Select
-                  value={settings.compilerEngine}
-                  onValueChange={(val) => saveSettings({ ...settings, compilerEngine: val })}
-                >
-                  <SelectTrigger className="w-full text-xs h-8 justify-between bg-background border border-border">
-                    <SelectValue placeholder="Select compiler engine" />
-                  </SelectTrigger>
-                  <SelectContent className="z-[999]">
-                    <SelectItem value="tectonic">Tectonic (Auto-selects Engine)</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-
-              <hr className="border-border/60" />
-
-              {/* Tooltip feature toggle */}
-              <div className="flex items-start justify-between gap-3">
-                <div className="space-y-0.5">
-                  <label
-                    htmlFor="tooltips-enabled"
-                    className="text-xs font-semibold text-muted-foreground"
-                  >
-                    Editor Tooltips
-                  </label>
-                  <div className="text-[11px] text-muted-foreground leading-relaxed">
-                    Toggle hover assistance tooltips for LaTeX commands in the code editor.
-                  </div>
-                </div>
-                <input
-                  id="tooltips-enabled"
-                  type="checkbox"
-                  checked={settings.tooltipsEnabled}
-                  onChange={(e) => saveSettings({ ...settings, tooltipsEnabled: e.target.checked })}
-                  className="mt-0.5 size-4 rounded border-border text-primary focus:ring-primary cursor-pointer"
-                />
-              </div>
-
-              <hr className="border-border/60" />
-
-              <div className="flex items-start justify-between gap-3">
-                <div className="space-y-0.5">
-                  <label
-                    htmlFor="vim-mode-toggle"
-                    className="text-xs font-semibold text-muted-foreground"
-                  >
-                    Vim Keybindings
-                  </label>
-                  <div className="text-[11px] text-muted-foreground leading-relaxed">
-                    Enable Vim keybindings and modal editing in the code editor.
-                  </div>
-                </div>
-                <input
-                  id="vim-mode-toggle"
-                  type="checkbox"
-                  checked={settings.vimModeEnabled}
-                  onChange={(e) => saveSettings({ ...settings, vimModeEnabled: e.target.checked })}
-                  className="mt-0.5 size-4 rounded border-border text-primary focus:ring-primary cursor-pointer"
-                />
-              </div>
-
-              <hr className="border-border/60" />
-
-              <div className="flex items-start justify-between gap-3">
-                <div className="space-y-0.5">
-                  <label
-                    htmlFor="folding-toggle"
-                    className="text-xs font-semibold text-muted-foreground"
-                  >
-                    Code Folding
-                  </label>
-                  <div className="text-[11px] text-muted-foreground leading-relaxed">
-                    Enable code folding gutters to collapse sections and blocks.
-                  </div>
-                </div>
-                <input
-                  id="folding-toggle"
-                  type="checkbox"
-                  checked={settings.foldingEnabled}
-                  onChange={(e) => saveSettings({ ...settings, foldingEnabled: e.target.checked })}
-                  className="mt-0.5 size-4 rounded border-border text-primary focus:ring-primary cursor-pointer"
-                />
-              </div>
-
-              <hr className="border-border/60" />
-
-              <div className="flex items-start justify-between gap-3">
-                <div className="space-y-0.5">
-                  <label
-                    htmlFor="autocomplete-toggle"
-                    className="text-xs font-semibold text-muted-foreground"
-                  >
-                    Autocompletion
-                  </label>
-                  <div className="text-[11px] text-muted-foreground leading-relaxed">
-                    Enable automatic code completion and suggestions.
-                  </div>
-                </div>
-                <input
-                  id="autocomplete-toggle"
-                  type="checkbox"
-                  checked={settings.autocompleteEnabled}
-                  onChange={(e) =>
-                    saveSettings({ ...settings, autocompleteEnabled: e.target.checked })
-                  }
-                  className="mt-0.5 size-4 rounded border-border text-primary focus:ring-primary cursor-pointer"
-                />
-              </div>
-
-              <hr className="border-border/60" />
-
-              <div className="flex items-start justify-between gap-3">
-                <div className="space-y-0.5">
-                  <label
-                    htmlFor="bracket-matching-toggle"
-                    className="text-xs font-semibold text-muted-foreground"
-                  >
-                    Bracket Matching
-                  </label>
-                  <div className="text-[11px] text-muted-foreground leading-relaxed">
-                    Enable highlighting of matching brackets, parentheses, and braces.
-                  </div>
-                </div>
-                <input
-                  id="bracket-matching-toggle"
-                  type="checkbox"
-                  checked={settings.bracketMatchingEnabled}
-                  onChange={(e) =>
-                    saveSettings({ ...settings, bracketMatchingEnabled: e.target.checked })
-                  }
-                  className="mt-0.5 size-4 rounded border-border text-primary focus:ring-primary cursor-pointer"
-                />
-              </div>
-
-              <hr className="border-border/60" />
-
-              <div className="flex items-start justify-between gap-3">
-                <div className="space-y-0.5">
-                  <label
-                    htmlFor="auto-compile-toggle"
-                    className="text-xs font-semibold text-muted-foreground"
-                  >
-                    Auto-Compile
-                  </label>
-                  <div className="text-[11px] text-muted-foreground leading-relaxed">
-                    Automatically compile a few seconds after you stop editing.
-                  </div>
-                </div>
-                <input
-                  id="auto-compile-toggle"
-                  type="checkbox"
-                  checked={settings.autoCompileEnabled}
-                  onChange={(e) =>
-                    saveSettings({ ...settings, autoCompileEnabled: e.target.checked })
-                  }
-                  className="mt-0.5 size-4 rounded border-border text-primary focus:ring-primary cursor-pointer"
-                />
-              </div>
-            </div>
-          </div>
-
-          <div
             id="sidebar-panel-tasks"
             role="tabpanel"
             aria-labelledby="sidebar-tab-tasks"
@@ -3506,7 +3626,7 @@ const Example = () => {
 
               <ResizableHandle
                 onDoubleClick={handleTerminalDoubleClick}
-                className={cn(isTerminalCollapsed && "cursor-pointer")}
+                className={cn("bg-zinc-950", isTerminalCollapsed && "cursor-pointer")}
               />
 
               <ResizablePanel

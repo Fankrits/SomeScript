@@ -25,6 +25,7 @@ test("readEditorPrefs round-trips a well-formed blob", async () => {
     foldingEnabled: false,
     autocompleteEnabled: false,
     bracketMatchingEnabled: false,
+    visualModeEnabled: true,
     autoCompileEnabled: false,
     lastOpenFile: "main.tex",
   };
@@ -44,10 +45,12 @@ test("sanitizeEditorPrefs coerces non-boolean fields to their defaults", () => {
     tooltipsEnabled: "yes",
     vimModeEnabled: 1,
     foldingEnabled: null,
+    visualModeEnabled: "yes",
   });
   expect(prefs.tooltipsEnabled).toBe(true);
   expect(prefs.vimModeEnabled).toBe(false);
   expect(prefs.foldingEnabled).toBe(true);
+  expect(prefs.visualModeEnabled).toBe(false);
 });
 
 test("sanitizeEditorPrefs keeps well-formed boolean fields intact", () => {
@@ -57,6 +60,7 @@ test("sanitizeEditorPrefs keeps well-formed boolean fields intact", () => {
     foldingEnabled: false,
     autocompleteEnabled: false,
     bracketMatchingEnabled: false,
+    visualModeEnabled: true,
     autoCompileEnabled: false,
   });
   expect(prefs).toMatchObject({
@@ -65,6 +69,7 @@ test("sanitizeEditorPrefs keeps well-formed boolean fields intact", () => {
     foldingEnabled: false,
     autocompleteEnabled: false,
     bracketMatchingEnabled: false,
+    visualModeEnabled: true,
     autoCompileEnabled: false,
   });
 });

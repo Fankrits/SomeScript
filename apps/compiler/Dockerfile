@@ -1,5 +1,5 @@
 # Stage 1: Download the official pre-compiled Tectonic release binary
-FROM debian:stable-slim AS builder
+FROM --platform=linux/amd64 debian:stable-slim AS builder
 
 RUN apt-get update && apt-get install -y curl xz-utils git gcc zlib1g-dev && rm -rf /var/lib/apt/lists/*
 
@@ -10,8 +10,9 @@ RUN apt-get update && apt-get install -y curl xz-utils git gcc zlib1g-dev && rm 
 # without word spaces (Thai, Lao, Khmer, CJK). Upstream assembled that build by
 # force-static-linking ICU/HarfBuzz/Graphite and lost functionality doing so
 # (tectonic-typesetting/tectonic#185). The gnu build works; verified on this base.
-# Consequence: no aarch64-linux-gnu artifact is published, so this image is
-# pinned to linux/amd64 in docker-compose.yml (emulated on Apple Silicon).
+# Consequence: no aarch64-linux-gnu artifact is published, so both stages are
+# pinned to linux/amd64 here (and in docker-compose.yml) so Podman/Docker on
+# Apple Silicon doesn't mix an arm64 base image with the x86_64 Tectonic binary.
 RUN curl -Lo tectonic.tar.gz https://github.com/tectonic-typesetting/tectonic/releases/download/tectonic%400.17.0/tectonic-0.17.0-x86_64-unknown-linux-gnu.tar.gz \
     && tar -xzf tectonic.tar.gz \
     && mv tectonic /usr/local/bin/
@@ -26,7 +27,7 @@ RUN git clone --depth 1 https://github.com/jlaurens/synctex /tmp/synctex \
     && rm -rf /tmp/synctex
 
 # Stage 2: Final runtime image
-FROM oven/bun:1-slim
+FROM --platform=linux/amd64 oven/bun:1-slim
 
 # Install system dependencies needed for Tectonic and downloading
 RUN apt-get update && apt-get install -y \

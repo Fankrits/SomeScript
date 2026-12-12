@@ -75,12 +75,12 @@ export default function Footer() {
               </h4>
               <ul className="space-y-2 text-xs sm:text-sm text-white/60 font-light">
                 <li>
-                  <Link href="#desktop" className="hover:text-white transition-colors">
+                  <Link href="/#desktop" className="hover:text-white transition-colors">
                     Desktop App
                   </Link>
                 </li>
                 <li>
-                  <Link href="#features" className="hover:text-white transition-colors">
+                  <Link href="/#features" className="hover:text-white transition-colors">
                     Features
                   </Link>
                 </li>
@@ -134,7 +134,7 @@ export default function Footer() {
                   </Link>
                 </li>
                 <li>
-                  <Link href="#faq" className="hover:text-white transition-colors">
+                  <Link href="/#faq" className="hover:text-white transition-colors">
                     FAQ
                   </Link>
                 </li>

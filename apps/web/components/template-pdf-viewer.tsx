@@ -1,9 +1,12 @@
 "use client";
 
+import type React from "react";
 import { useEffect, useRef, useState } from "react";
 import {
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Download,
   Hand,
   Loader2,
@@ -12,50 +15,69 @@ import {
   Plus,
   Search,
 } from "lucide-react";
-import { createPluginRegistration } from "@embedpdf/core";
-import { EmbedPDF } from "@embedpdf/core/react";
-import { usePdfiumEngine } from "@embedpdf/engines/react";
+import { localEngine } from "@embedpdf/engine";
+import { DocumentGate, Viewer, useDocument, useDocuments } from "@embedpdf/react/runtime";
 import {
-  DocumentManagerPluginPackage,
-  useActiveDocument,
-  useDocumentManagerCapability,
-} from "@embedpdf/plugin-document-manager/react";
-import { Viewport, ViewportPluginPackage } from "@embedpdf/plugin-viewport/react";
-import { Scroller, ScrollPluginPackage, useScroll } from "@embedpdf/plugin-scroll/react";
-import { RenderLayer, RenderPluginPackage } from "@embedpdf/plugin-render/react";
-import {
-  ZoomGestureWrapper,
+  Scrollbar,
+  Stage,
   ZoomMode,
-  ZoomPluginPackage,
-  useZoom,
-} from "@embedpdf/plugin-zoom/react";
-import { PanPluginPackage, usePan } from "@embedpdf/plugin-pan/react";
-import { SearchLayer, SearchPluginPackage, useSearch } from "@embedpdf/plugin-search/react";
-import { SelectionLayer, SelectionPluginPackage } from "@embedpdf/plugin-selection/react";
+  stagePlugin,
+  useStage,
+  useStageState,
+} from "@embedpdf/react/stage";
+import { RenderLayer, renderPlugin } from "@embedpdf/react/render";
 import {
-  GlobalPointerProvider,
-  InteractionManagerPluginPackage,
-  PagePointerProvider,
-} from "@embedpdf/plugin-interaction-manager/react";
+  interactionPlugin,
+  useInteraction,
+  useInteractionState,
+} from "@embedpdf/react/interaction";
+import { SearchLayer, searchPlugin, useSearch, useSearchState } from "@embedpdf/react/search";
+import {
+  SelectionClipboard,
+  SelectionHandles,
+  SelectionLayer,
+  selectionPlugin,
+} from "@embedpdf/react/selection";
 import { Button } from "@/components/ui/button";
 
+// The local engine constructs synchronously and boots PDFium in a Web Worker
+// lazily on first use, so module-scope instantiation is safe under SSR and
+// preserves the initialized worker across route transitions.
+const engine = localEngine();
+
 const pdfPlugins = [
-  createPluginRegistration(DocumentManagerPluginPackage),
-  createPluginRegistration(ViewportPluginPackage),
-  createPluginRegistration(ScrollPluginPackage),
-  createPluginRegistration(RenderPluginPackage),
-  createPluginRegistration(InteractionManagerPluginPackage),
-  // Must be an automatic mode, not a fixed number. The zoom plugin gates the
-  // viewport while a document loads and only releases that gate once it can
-  // compute a zoom against non-zero viewport metrics. Its retry path runs on
-  // viewport resize but bails out for fixed numeric levels, so a fixed level
-  // leaves the viewport gated forever whenever the element measures 0x0 on the
-  // first pass — the Viewport then renders no children and the page stays blank.
-  createPluginRegistration(ZoomPluginPackage, { defaultZoomLevel: ZoomMode.FitWidth }),
-  createPluginRegistration(PanPluginPackage),
-  createPluginRegistration(SearchPluginPackage),
-  createPluginRegistration(SelectionPluginPackage),
+  stagePlugin({
+    // Must use a fit mode rather than a fixed numeric level so the stage
+    // resolves width-filling zoom once the container measures non-zero pixels.
+    zoom: { mode: ZoomMode.FitWidth },
+    padding: 16,
+    gap: 16,
+  }),
+  renderPlugin(),
+  interactionPlugin(),
+  searchPlugin(),
+  selectionPlugin({
+    color: "rgba(59, 130, 246, 0.35)",
+  }),
 ];
+
+const viewerContainerStyle: React.CSSProperties & Record<"--epdf-scrollbar-thumb", string> = {
+  "--epdf-scrollbar-thumb": "color-mix(in srgb, var(--foreground) 35%, transparent)",
+};
+
+const pageViewerSettings = {
+  background: "#ffffff",
+  shadow:
+    "0 0 0 1px var(--border), 0 20px 25px -5px rgb(0 0 0 / 0.1), 0 8px 10px -6px rgb(0 0 0 / 0.1)",
+};
+
+function buildPdfRequestUrl(pdfUrl: string, cacheBust: number): string {
+  const url = new URL(pdfUrl, window.location.origin);
+  if (cacheBust > 0 && (url.protocol === "http:" || url.protocol === "https:")) {
+    url.searchParams.set("t", String(cacheBust));
+  }
+  return url.href;
+}
 
 interface TemplatePdfViewerProps {
   pdfUrl: string;
@@ -63,92 +85,76 @@ interface TemplatePdfViewerProps {
 }
 
 function TemplatePdfViewerContent({ pdfUrl, templateName }: TemplatePdfViewerProps) {
-  const docManagerCap = useDocumentManagerCapability();
-  const { activeDocumentId, activeDocument } = useActiveDocument();
-  const lastLoadedUrlRef = useRef<string | null>(null);
-  const currentDocIdRef = useRef<string>("");
+  const documents = useDocuments();
+  const activeDocument = useDocument();
+  const docSeqRef = useRef(0);
   const [currentDocId, setCurrentDocId] = useState<string>("");
+  const [reloadState, setReloadState] = useState<{ url: string; nonce: number }>({
+    url: pdfUrl,
+    nonce: 0,
+  });
+
+  const effectiveNonce = reloadState.url === pdfUrl ? reloadState.nonce : 0;
 
   useEffect(() => {
-    if (pdfUrl && docManagerCap && docManagerCap.provides && lastLoadedUrlRef.current !== pdfUrl) {
-      lastLoadedUrlRef.current = pdfUrl;
-      const previousDocId = currentDocIdRef.current;
-      const newDocId = `doc-${Date.now()}`;
+    if (!pdfUrl) return;
+    docSeqRef.current += 1;
+    const newDocId = `doc-${Date.now()}-${docSeqRef.current}`;
+    const requestUrl = buildPdfRequestUrl(pdfUrl, effectiveNonce);
 
-      // embedpdf's WASM worker requires an absolute URL — relative URLs have no
-      // base in a Worker context and will silently fail to fetch.
-      const absoluteUrl = pdfUrl.startsWith("http") ? pdfUrl : `${window.location.origin}${pdfUrl}`;
-
-      currentDocIdRef.current = newDocId;
-      setCurrentDocId(newDocId);
-      docManagerCap.provides.openDocumentUrl({
-        url: absoluteUrl,
-        autoActivate: true,
-        documentId: newDocId,
+    setCurrentDocId(newDocId);
+    void documents
+      .open({ kind: "url", url: requestUrl, id: newDocId }, { activate: true })
+      .catch(() => {
+        // Document open failures surface through useDocument().status === "error".
       });
 
-      if (previousDocId) {
-        docManagerCap.provides.closeDocument(previousDocId);
-      }
-    }
-  }, [pdfUrl, docManagerCap]);
+    return () => {
+      void documents.close(newDocId).catch(() => {});
+    };
+  }, [pdfUrl, effectiveNonce, documents]);
 
   const [isTimedOut, setIsTimedOut] = useState(false);
 
+  const handleRetry = () => {
+    setIsTimedOut(false);
+    setReloadState({ url: pdfUrl, nonce: Date.now() });
+  };
+
   useEffect(() => {
     setIsTimedOut(false);
+    if (activeDocument?.status === "ready") {
+      return;
+    }
     const timer = setTimeout(() => {
-      if (!activeDocument || activeDocument.status !== "loaded") {
+      if (!activeDocument || activeDocument.status !== "ready") {
         setIsTimedOut(true);
       }
     }, 10000);
     return () => clearTimeout(timer);
-    // Tracks activeDocument?.status deliberately, not the whole object: embedpdf's
-    // useActiveDocument() isn't confirmed stable across renders, and depending on
-    // the whole object risks resetting this 10s timeout on unrelated re-renders.
+    // Tracks activeDocument?.status deliberately, not the whole object:
+    // depending on the whole object risks resetting this 10s timeout on unrelated re-renders.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pdfUrl, activeDocument?.status]);
+  }, [pdfUrl, effectiveNonce, activeDocument?.status]);
 
-  if (activeDocument && activeDocument.status === "error") {
+  const isCurrentDoc = Boolean(currentDocId) && activeDocument.id === currentDocId;
+
+  if (isCurrentDoc && activeDocument.status === "error") {
     return (
       <div className="flex-1 flex flex-col items-center justify-center p-8 text-center bg-card">
         <p className="text-sm font-medium text-foreground">PDF preview currently unavailable</p>
         <p className="text-xs text-muted-foreground mt-1 mb-4 max-w-md break-words">
-          {activeDocument.error || "The template is compiling or could not generate a preview PDF."}
+          {activeDocument.error?.message ||
+            "The template is compiling or could not generate a preview PDF."}
         </p>
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => {
-            setIsTimedOut(false);
-            lastLoadedUrlRef.current = null;
-            if (docManagerCap?.provides) {
-              const newDocId = `doc-${Date.now()}`;
-              currentDocIdRef.current = newDocId;
-              setCurrentDocId(newDocId);
-              const base = pdfUrl.startsWith("http")
-                ? pdfUrl
-                : `${window.location.origin}${pdfUrl}`;
-              docManagerCap.provides.openDocumentUrl({
-                url: `${base}?t=${Date.now()}`,
-                autoActivate: true,
-                documentId: newDocId,
-              });
-            }
-          }}
-        >
+        <Button variant="outline" size="sm" onClick={handleRetry}>
           Reload Preview
         </Button>
       </div>
     );
   }
 
-  if (
-    !activeDocumentId ||
-    activeDocumentId !== currentDocId ||
-    !activeDocument ||
-    activeDocument.status !== "loaded"
-  ) {
+  if (!isCurrentDoc || activeDocument.status !== "ready") {
     return (
       <div className="flex-1 flex flex-col items-center justify-center p-8 text-center bg-card">
         <Loader2 className="h-8 w-8 animate-spin text-primary mb-3" />
@@ -156,28 +162,7 @@ function TemplatePdfViewerContent({ pdfUrl, templateName }: TemplatePdfViewerPro
           {isTimedOut ? "Compiling LaTeX Template Source..." : "Rendering PDF Preview..."}
         </p>
         {isTimedOut && (
-          <Button
-            variant="outline"
-            size="sm"
-            className="mt-4"
-            onClick={() => {
-              setIsTimedOut(false);
-              lastLoadedUrlRef.current = null;
-              if (docManagerCap?.provides) {
-                const newDocId = `doc-${Date.now()}`;
-                currentDocIdRef.current = newDocId;
-                setCurrentDocId(newDocId);
-                const base = pdfUrl.startsWith("http")
-                  ? pdfUrl
-                  : `${window.location.origin}${pdfUrl}`;
-                docManagerCap.provides.openDocumentUrl({
-                  url: `${base}?t=${Date.now()}`,
-                  autoActivate: true,
-                  documentId: newDocId,
-                });
-              }
-            }}
-          >
+          <Button variant="outline" size="sm" className="mt-4" onClick={handleRetry}>
             Retry Preview
           </Button>
         )}
@@ -186,48 +171,50 @@ function TemplatePdfViewerContent({ pdfUrl, templateName }: TemplatePdfViewerPro
   }
 
   return (
-    <TemplatePdfViewerInner
-      documentId={activeDocumentId}
-      pdfUrl={pdfUrl}
-      templateName={templateName}
-    />
+    <DocumentGate
+      fallback={
+        <div className="flex-1 flex flex-col items-center justify-center p-8 text-center bg-card">
+          <Loader2 className="h-8 w-8 animate-spin text-primary mb-3" />
+          <p className="text-sm font-medium text-foreground">Rendering PDF Preview...</p>
+        </div>
+      }
+    >
+      <TemplatePdfViewerInner pdfUrl={pdfUrl} templateName={templateName} />
+    </DocumentGate>
   );
 }
 
 function TemplatePdfViewerInner({
-  documentId,
   pdfUrl,
   templateName,
 }: {
-  documentId: string;
   pdfUrl: string;
   templateName?: string;
 }) {
-  const scrollHook = useScroll(documentId);
-  const zoomHook = useZoom(documentId);
-  const panHook = usePan(documentId);
-  const searchHook = useSearch(documentId);
+  const stage = useStage();
+  const stageState = useStageState();
+  const interaction = useInteraction();
+  const activeToolId = useInteractionState((s) => s.activeToolId);
+  const search = useSearch();
+  const searchState = useSearchState();
 
   const [showSearch, setShowSearch] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
 
-  const totalPages = scrollHook?.state?.totalPages ?? 1;
-  const currentPage = scrollHook?.state?.currentPage ?? 1;
-  const currentZoom = Math.round((zoomHook?.state?.currentZoomLevel ?? 1) * 100);
-  const isPanning = panHook?.isPanning ?? false;
+  const totalPages = Math.max(1, stageState.pageCount);
+  const currentPage = stageState.currentPageIndex + 1;
+  const currentZoom = Math.round(stageState.zoomLevel * 100);
+  const isPanning = activeToolId === "pan";
 
-  const searchState = searchHook?.state;
-  const activeSearchResultIndex = searchState?.activeResultIndex ?? 0;
-  const totalSearchResults = searchState?.total ?? 0;
+  const activeSearchResultIndex = searchState.activeHitIndex;
+  const totalSearchResults = searchState.hitCount;
 
   const handleSearchChange = (val: string) => {
     setSearchQuery(val);
-    if (searchHook?.provides) {
-      if (val.trim()) {
-        searchHook.provides.searchAllPages(val);
-      } else {
-        searchHook.provides.stopSearch();
-      }
+    if (val.trim()) {
+      void search.search({ text: val }).catch(() => {});
+    } else {
+      search.clear();
     }
   };
 
@@ -246,7 +233,7 @@ function TemplatePdfViewerInner({
                 : "text-muted-foreground hover:text-foreground"
             }`}
             onClick={() => {
-              if (isPanning) panHook?.provides?.disablePan();
+              if (isPanning) interaction.activateTool("pointer");
             }}
             title="Text Select Pointer"
           >
@@ -262,7 +249,7 @@ function TemplatePdfViewerInner({
                 : "text-muted-foreground hover:text-foreground"
             }`}
             onClick={() => {
-              if (!isPanning) panHook?.provides?.enablePan();
+              if (!isPanning) interaction.activateTool("pan");
             }}
             title="Pan Hand Tool"
           >
@@ -275,8 +262,8 @@ function TemplatePdfViewerInner({
           <Button
             variant="ghost"
             size="icon"
-            onClick={() => zoomHook?.provides?.zoomOut()}
-            disabled={!zoomHook?.provides}
+            onClick={() => stage.zoomOut()}
+            disabled={!stage.canZoomOut()}
             title="Zoom Out"
             className="h-7 w-7 rounded-md text-muted-foreground hover:text-foreground"
           >
@@ -286,7 +273,7 @@ function TemplatePdfViewerInner({
           <Button
             variant="ghost"
             className="h-7 px-2 text-[10px] font-semibold text-muted-foreground hover:text-foreground rounded-md transition-all whitespace-nowrap cursor-pointer"
-            onClick={() => zoomHook?.provides?.requestZoom(ZoomMode.FitWidth)}
+            onClick={() => stage.fitWidth()}
             title="Fit to Width"
           >
             {currentZoom}%
@@ -295,8 +282,8 @@ function TemplatePdfViewerInner({
           <Button
             variant="ghost"
             size="icon"
-            onClick={() => zoomHook?.provides?.zoomIn()}
-            disabled={!zoomHook?.provides}
+            onClick={() => stage.zoomIn()}
+            disabled={!stage.canZoomIn()}
             title="Zoom In"
             className="h-7 w-7 rounded-md text-muted-foreground hover:text-foreground"
           >
@@ -305,22 +292,56 @@ function TemplatePdfViewerInner({
         </div>
 
         {/* Search & Download */}
-        <div className="flex items-center gap-1.5 max-w-[200px] sm:max-w-[280px] justify-end">
+        <div className="flex items-center gap-1.5 max-w-[240px] sm:max-w-[320px] justify-end">
           {showSearch ? (
             <div className="flex items-center border border-border/40 rounded-md bg-background px-2 h-7 gap-1">
-              <Search className="h-3.5 w-3.5 text-muted-foreground" />
+              <Search className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
               <input
                 type="text"
                 placeholder="Find in document..."
                 value={searchQuery}
                 onChange={(e) => handleSearchChange(e.target.value)}
-                className="text-[11px] outline-none border-none bg-transparent w-24 sm:w-36 font-sans text-foreground"
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    if (e.shiftKey) {
+                      search.previousHit();
+                    } else {
+                      search.nextHit();
+                    }
+                  } else if (e.key === "Escape") {
+                    setShowSearch(false);
+                    handleSearchChange("");
+                  }
+                }}
+                className="text-[11px] outline-none border-none bg-transparent w-20 sm:w-32 font-sans text-foreground"
                 autoFocus
               />
               {totalSearchResults > 0 && (
-                <span className="text-[9px] font-mono text-muted-foreground shrink-0 select-none">
-                  {activeSearchResultIndex + 1}/{totalSearchResults}
-                </span>
+                <>
+                  <span className="text-[9px] font-mono text-muted-foreground shrink-0 select-none">
+                    {activeSearchResultIndex >= 0 ? activeSearchResultIndex + 1 : 0}/
+                    {totalSearchResults}
+                  </span>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="h-5 w-5 rounded text-muted-foreground hover:text-foreground"
+                    onClick={() => search.previousHit()}
+                    title="Previous match"
+                  >
+                    <ChevronUp className="h-3 w-3" />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="h-5 w-5 rounded text-muted-foreground hover:text-foreground"
+                    onClick={() => search.nextHit()}
+                    title="Next match"
+                  >
+                    <ChevronDown className="h-3 w-3" />
+                  </Button>
+                </>
               )}
             </div>
           ) : (
@@ -362,14 +383,16 @@ function TemplatePdfViewerInner({
         </div>
       </div>
 
-      {/* EmbedPDF Canvas & Scroll Area */}
+      {/* EmbedPDF Stage & Scroll Area */}
       <div className="flex-1 relative overflow-hidden">
+        <SelectionClipboard />
+
         {/* Floating Page Navigation */}
         <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-[40] flex items-center gap-1 bg-background/90 backdrop-blur-md px-2.5 py-1.5 rounded-full border border-border/80 shadow-lg select-none">
           <Button
             variant="ghost"
             size="icon-xs"
-            onClick={() => scrollHook?.provides?.scrollToPage({ pageNumber: currentPage - 1 })}
+            onClick={() => stage.previousPage()}
             disabled={currentPage <= 1}
             title="Previous Page"
             className="h-6 w-6 rounded-full hover:bg-muted"
@@ -382,7 +405,7 @@ function TemplatePdfViewerInner({
           <Button
             variant="ghost"
             size="icon-xs"
-            onClick={() => scrollHook?.provides?.scrollToPage({ pageNumber: currentPage + 1 })}
+            onClick={() => stage.nextPage()}
             disabled={currentPage >= totalPages}
             title="Next Page"
             className="h-6 w-6 rounded-full hover:bg-muted"
@@ -391,95 +414,56 @@ function TemplatePdfViewerInner({
           </Button>
         </div>
 
-        <Viewport documentId={documentId} className="w-full h-full overflow-auto">
-          <GlobalPointerProvider documentId={documentId} className="w-full h-full">
-            <ZoomGestureWrapper documentId={documentId} className="w-full min-h-full">
-              <Scroller
-                documentId={documentId}
-                renderPage={({ pageIndex, width, height }) => (
-                  <div
-                    key={pageIndex}
-                    style={{
-                      width: `${width}px`,
-                      height: `${height}px`,
-                    }}
-                    className="relative my-4 mx-auto shadow-xl rounded-xs bg-white border border-border overflow-hidden"
-                  >
-                    <PagePointerProvider
-                      documentId={documentId}
-                      pageIndex={pageIndex}
-                      style={{
-                        width: "100%",
-                        height: "100%",
-                        position: "relative",
-                        display: "block",
-                      }}
-                    >
-                      <RenderLayer
-                        documentId={documentId}
-                        pageIndex={pageIndex}
-                        style={{
-                          width: "100%",
-                          height: "100%",
-                          display: "block",
-                          userSelect: "none",
-                        }}
-                      />
-                      <SearchLayer
-                        documentId={documentId}
-                        pageIndex={pageIndex}
-                        style={{ position: "absolute", inset: 0, pointerEvents: "none" }}
-                      />
-                      {!isPanning && (
-                        <SelectionLayer
-                          documentId={documentId}
-                          pageIndex={pageIndex}
-                          textStyle={{ background: "rgba(59, 130, 246, 0.35)" }}
-                        />
-                      )}
-                    </PagePointerProvider>
-                  </div>
-                )}
-              />
-            </ZoomGestureWrapper>
-          </GlobalPointerProvider>
-        </Viewport>
+        <Stage
+          className="w-full h-full"
+          overlay={
+            <>
+              <SelectionHandles />
+              <Scrollbar axis="y" />
+              <Scrollbar axis="x" />
+            </>
+          }
+        >
+          {() => (
+            <>
+              <RenderLayer />
+              <SearchLayer onHitClick={(hit) => search.goToHit(hit)} />
+              <SelectionLayer />
+            </>
+          )}
+        </Stage>
       </div>
     </div>
   );
 }
 
 export default function TemplatePdfViewer(props: TemplatePdfViewerProps) {
-  const { engine, isLoading, error } = usePdfiumEngine({
-    // Absolute, for the same reason the document URL below is: the engine fetches
-    // this from inside its Worker, where a root-relative path has no base to
-    // resolve against and fails silently, leaving the document stuck at "loading".
-    wasmUrl: `${window.location.origin}/pdfium.wasm`,
-    fontFallback: null,
-  });
-
-  if (!engine) {
-    return (
-      <div className="flex-1 flex flex-col items-center justify-center p-8 text-center bg-card">
-        {isLoading || !error ? (
-          <>
+  return (
+    <div
+      className="flex-1 flex flex-col h-full w-full overflow-hidden relative min-h-[500px]"
+      style={viewerContainerStyle}
+    >
+      <Viewer
+        engine={engine}
+        plugins={pdfPlugins}
+        accent="#3b82f6"
+        page={pageViewerSettings}
+        fallback={
+          <div className="flex-1 flex flex-col items-center justify-center p-8 text-center bg-card">
             <Loader2 className="h-8 w-8 animate-spin text-primary mb-3" />
             <p className="text-sm font-medium text-foreground">Loading EmbedPDF Engine...</p>
-          </>
-        ) : (
-          <p className="text-sm font-medium text-destructive">
-            Failed to initialize EmbedPDF Engine
-          </p>
+          </div>
+        }
+        renderError={() => (
+          <div className="flex-1 flex flex-col items-center justify-center p-8 text-center bg-card">
+            <p className="text-sm font-medium text-destructive">
+              Failed to initialize EmbedPDF Engine
+            </p>
+          </div>
         )}
-      </div>
-    );
-  }
-
-  return (
-    <div className="flex-1 flex flex-col h-full w-full overflow-hidden relative min-h-[500px]">
-      <EmbedPDF plugins={pdfPlugins} engine={engine} config={{}}>
+      >
         <TemplatePdfViewerContent {...props} />
-      </EmbedPDF>
+      </Viewer>
     </div>
   );
 }

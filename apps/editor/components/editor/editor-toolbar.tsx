@@ -1,12 +1,13 @@
 "use client";
 
-import { ChevronDown, type LucideIcon, MoreHorizontal, Redo2, Search, Undo2 } from "lucide-react";
+import type { EditorView } from "@codemirror/view";
+import { Braces, ChevronDown, Code2, Redo2, Undo2 } from "lucide-react";
 import {
-  createContext,
-  Fragment,
   memo,
+  useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -16,16 +17,19 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Kbd } from "@/components/ui/kbd";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { GROUPS, type ToolGroup, type ToolItem } from "./toolbar-config";
+import type { ListKind, ParagraphStyle } from "@/lib/visual-latex/commands";
+import { GROUPS, VISUAL_MODE_ACTION, type ToolItem } from "./toolbar-config";
+import { ToolbarContext, ToolButton, ToolDivider } from "./toolbar-primitives";
+import { VisualToolbar } from "./visual-toolbar";
 
-const ToolbarContext = createContext({ tooltipsEnabled: true });
+const MAX_LEVEL = 4;
+const EMPTY_PATHS: readonly string[] = [];
 
 type Insert = (text: string, cursorOffset?: number) => void;
 
@@ -38,8 +42,15 @@ interface EditorToolbarProps {
   tooltipsEnabled?: boolean;
   /** Comma-joined active formats at the caret (see activeFormats), e.g. "bold,math". */
   active?: string;
-  /** Opens the ⌘K command palette. */
-  onOpenPalette?: () => void;
+  visualModeEnabled?: boolean;
+  isTexFile?: boolean;
+  onToggleVisualMode?: () => void;
+  view?: EditorView | null;
+  paragraphStyle?: ParagraphStyle;
+  listKind?: ListKind | null;
+  projectId?: string;
+  projectFilePaths?: readonly string[];
+  onUploadImage?: (files: FileList) => Promise<string[]>;
   collaborators?: Array<{
     clientId: number;
     user: {
@@ -51,58 +62,71 @@ interface EditorToolbarProps {
   }>;
 }
 
-const ToolDivider = () => <div className="w-px h-4 bg-border/60 mx-1 shrink-0" />;
-
-// A single icon button. Always renders through Tooltip so there's one code path
-// (the old toolbar duplicated every button for the tooltips-on/off cases).
-const ToolButton = memo(
+// Code | Visual as a two-segment radio group (selecting the active segment is a no-op).
+const ViewModeSwitch = memo(
   ({
-    icon: Icon,
-    label,
-    shortcut,
+    visual,
     disabled,
-    active,
-    onClick,
+    compact,
+    onToggle,
   }: {
-    icon: LucideIcon;
-    label: string;
-    shortcut?: string;
-    disabled?: boolean;
-    active?: boolean;
-    onClick?: () => void;
+    visual: boolean;
+    disabled: boolean;
+    compact: boolean;
+    onToggle: () => void;
   }) => {
     const { tooltipsEnabled } = useContext(ToolbarContext);
-    const button = (
-      <button
-        type="button"
-        onClick={onClick}
-        disabled={disabled}
-        aria-label={label}
-        aria-pressed={active}
-        className={cn(
-          "p-1.5 rounded-md transition-colors shrink-0 cursor-pointer",
-          active
-            ? "bg-primary/15 text-primary"
-            : disabled
-              ? "text-muted-foreground/30 cursor-not-allowed"
-              : "text-muted-foreground hover:text-foreground hover:bg-muted/50",
-        )}
-      >
-        <Icon className="size-3.5" />
-      </button>
-    );
-    if (!tooltipsEnabled) return button;
+    const segments = [
+      { value: false, label: "Code", Icon: Code2 },
+      {
+        value: true,
+        label: VISUAL_MODE_ACTION.shortLabel ?? VISUAL_MODE_ACTION.label,
+        Icon: VISUAL_MODE_ACTION.icon,
+      },
+    ];
+
     return (
-      <Tooltip>
-        <TooltipTrigger asChild>{button}</TooltipTrigger>
-        <TooltipContent side="bottom" align="center" className="text-xs">
-          {shortcut ? `${label} (${shortcut})` : label}
-        </TooltipContent>
-      </Tooltip>
+      <div
+        role="radiogroup"
+        aria-label="Editor mode"
+        title={
+          tooltipsEnabled && disabled
+            ? `${VISUAL_MODE_ACTION.label} (available for .tex files)`
+            : undefined
+        }
+        className="inline-flex shrink-0 items-center rounded-md border border-border/60 p-0.5"
+      >
+        {segments.map(({ value, label, Icon }) => {
+          const checked = visual === value;
+          const off = disabled && value;
+          return (
+            <button
+              key={label}
+              type="button"
+              role="radio"
+              aria-checked={checked}
+              aria-label={label}
+              title={compact ? label : undefined}
+              disabled={off}
+              onClick={() => !checked && onToggle()}
+              className={cn(
+                "flex items-center gap-1.5 rounded-[5px] px-2 py-1 text-xs font-medium transition-colors",
+                checked
+                  ? "bg-primary/15 text-primary"
+                  : "text-muted-foreground hover:text-foreground hover:bg-muted/50 cursor-pointer",
+                off && "cursor-not-allowed opacity-40 hover:bg-transparent",
+              )}
+            >
+              <Icon className="size-3.5" />
+              {!compact && <span>{label}</span>}
+            </button>
+          );
+        })}
+      </div>
     );
   },
 );
-ToolButton.displayName = "ToolButton";
+ViewModeSwitch.displayName = "ViewModeSwitch";
 
 // Renders one dropdown's items. Reused by both the per-group caret menu and the
 // "More" overflow menu.
@@ -121,83 +145,32 @@ const MenuItems = ({ items, onInsert }: { items: ToolItem[]; onInsert: Insert })
   </>
 );
 
-// One group: its primary icon buttons plus (optionally) a caret dropdown.
-const ToolGroupView = ({
-  group,
-  onInsert,
-  activeSet,
-}: {
-  group: ToolGroup;
-  onInsert: Insert;
-  activeSet: Set<string>;
-}) => {
-  const { tooltipsEnabled } = useContext(ToolbarContext);
-  const TriggerIcon = group.menuTriggerIcon;
-  return (
-    <div className="flex items-center">
-      {group.primary?.map((item) => (
-        <ToolButton
-          key={item.label}
-          icon={item.icon as LucideIcon}
-          label={item.label}
-          shortcut={item.shortcut}
-          active={item.activeId ? activeSet.has(item.activeId) : false}
-          onClick={() => onInsert(item.text, item.cursorOffset)}
-        />
-      ))}
-      {group.menu && (
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <button
-              type="button"
-              title={tooltipsEnabled ? group.menuLabel : undefined}
-              aria-label={group.menuLabel}
-              className={cn(
-                "flex items-center gap-0.5 p-1.5 rounded-md transition-colors cursor-pointer text-xs font-medium shrink-0 text-muted-foreground hover:text-foreground hover:bg-muted/50 data-[state=open]:bg-muted data-[state=open]:text-foreground",
-                group.menuTriggerLabel && "px-2 gap-1",
-              )}
-            >
-              {TriggerIcon && <TriggerIcon className="size-3.5" />}
-              {group.menuTriggerLabel && <span>{group.menuTriggerLabel}</span>}
-              <ChevronDown className="size-3 opacity-60" />
-            </button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="start" className="min-w-[200px]">
-            <MenuItems items={group.menu} onInsert={onInsert} />
-          </DropdownMenuContent>
-        </DropdownMenu>
-      )}
-    </div>
-  );
-};
-
-// Collapses the low-priority groups into a single overflow menu when the bar is
-// too narrow — replaces the old silent `overflow-x-auto scrollbar-hide` where
-// trailing tools just scrolled off-screen with no affordance.
-const MoreMenu = ({ groups, onInsert }: { groups: ToolGroup[]; onInsert: Insert }) => {
+// The long tail of LaTeX snippets (extra formats, headings, math, environments,
+// inserts, references): one menu, one submenu per group. Same in both edit modes.
+const SnippetMenu = ({ onInsert, compact }: { onInsert: Insert; compact: boolean }) => {
   const { tooltipsEnabled } = useContext(ToolbarContext);
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <button
           type="button"
-          title={tooltipsEnabled ? "More tools" : undefined}
-          aria-label="More tools"
-          className="flex items-center p-1.5 rounded-md transition-colors cursor-pointer shrink-0 text-muted-foreground hover:text-foreground hover:bg-muted/50 data-[state=open]:bg-muted data-[state=open]:text-foreground"
+          title={tooltipsEnabled ? "LaTeX snippets" : undefined}
+          aria-label="LaTeX snippets"
+          className="flex items-center gap-1 px-2 py-1 rounded-md transition-colors cursor-pointer shrink-0 text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-muted/50 data-[state=open]:bg-muted data-[state=open]:text-foreground"
         >
-          <MoreHorizontal className="size-3.5" />
+          <Braces className="size-3.5" />
+          {!compact && <span>Snippets</span>}
+          <ChevronDown className="size-3 opacity-60" />
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="min-w-[200px]">
-        {groups.map((group, i) => (
-          <Fragment key={group.id}>
-            {i > 0 && <DropdownMenuSeparator />}
-            <DropdownMenuLabel className="text-[10px] uppercase tracking-wider text-muted-foreground/70">
-              {group.menuLabel ?? group.title}
-            </DropdownMenuLabel>
-            {group.primary && <MenuItems items={group.primary} onInsert={onInsert} />}
-            {group.menu && <MenuItems items={group.menu} onInsert={onInsert} />}
-          </Fragment>
+      <DropdownMenuContent align="start" className="min-w-[170px]">
+        {GROUPS.filter((g) => g.menu).map((group) => (
+          <DropdownMenuSub key={group.id}>
+            <DropdownMenuSubTrigger>{group.menuLabel ?? group.title}</DropdownMenuSubTrigger>
+            <DropdownMenuSubContent className="min-w-[200px]">
+              <MenuItems items={group.menu!} onInsert={onInsert} />
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
         ))}
       </DropdownMenuContent>
     </DropdownMenu>
@@ -213,31 +186,54 @@ export const EditorToolbar = memo(
     canRedo = true,
     tooltipsEnabled = true,
     active = "",
-    onOpenPalette,
+    visualModeEnabled = false,
+    isTexFile = true,
+    onToggleVisualMode,
+    view = null,
+    paragraphStyle = "normal",
+    listKind = null,
+    projectId = "default",
+    projectFilePaths = EMPTY_PATHS,
+    onUploadImage,
     // Accepted for the caller's contract but not yet rendered — see chat/PR notes.
     collaborators: _collaborators,
   }: EditorToolbarProps) => {
     const barRef = useRef<HTMLDivElement>(null);
-    const [compact, setCompact] = useState(false);
     const activeSet = useMemo(() => new Set(active ? active.split(",") : []), [active]);
 
-    // Track the toolbar's own width (not the viewport) so the fold reacts to the
-    // editor pane shrinking under the PDF split, which Tailwind breakpoints miss.
+    // Responsive tiers, driven by the bar's own width (not the viewport) so they react to
+    // the editor pane shrinking under the PDF split. Higher level = fewer inline tools:
+    //   1 icon-only labels, 2 insert tools -> More, 3 lists -> More too, 4 style label hidden.
+    // Each level's real content width is measured while it is rendered, so we step down
+    // only on actual overflow and back up once that width is available again.
+    const contentRef = useRef<HTMLDivElement>(null);
+    const switchRef = useRef<HTMLDivElement>(null);
+    const needed = useRef<number[]>([]);
+    const [level, setLevel] = useState(0);
+    const checkFit = useCallback(() => {
+      const bar = barRef.current;
+      const content = contentRef.current;
+      if (!bar || !content) return;
+      // + px-2 padding (16) and the gap between content and switch (2)
+      needed.current[level] = content.offsetWidth + (switchRef.current?.offsetWidth ?? 0) + 18;
+      const width = bar.clientWidth;
+      if (needed.current[level] > width && level < MAX_LEVEL) setLevel(level + 1);
+      else if (
+        level > 0 &&
+        needed.current[level - 1] !== undefined &&
+        width >= needed.current[level - 1]
+      )
+        setLevel(level - 1);
+    }, [level]);
+    useLayoutEffect(checkFit);
     useEffect(() => {
       const el = barRef.current;
       if (!el) return;
-      const ro = new ResizeObserver(([entry]) => {
-        // ponytail: single threshold, not per-pixel group measuring. 620px keeps
-        // the full bar until the split pane is genuinely cramped; revisit if the
-        // fold trips too early on some layout.
-        setCompact(entry.contentRect.width < 620);
-      });
+      const ro = new ResizeObserver(checkFit);
       ro.observe(el);
       return () => ro.disconnect();
-    }, []);
-
-    const inlineGroups = compact ? GROUPS.filter((g) => !g.low) : GROUPS;
-    const foldedGroups = compact ? GROUPS.filter((g) => g.low) : [];
+    }, [checkFit]);
+    const compact = level >= 1;
 
     return (
       <ToolbarContext.Provider value={{ tooltipsEnabled }}>
@@ -245,49 +241,51 @@ export const EditorToolbar = memo(
           ref={barRef}
           className="relative z-20 flex flex-nowrap items-center gap-0.5 px-2 border-b bg-muted/10 h-11 w-full select-none overflow-x-auto"
         >
-          {/* History */}
-          <div className="flex items-center">
-            <ToolButton
-              icon={Undo2}
-              label="Undo"
-              shortcut="⌘Z"
-              disabled={!canUndo}
-              onClick={onUndo}
+          <div ref={contentRef} className="flex items-center gap-0.5 shrink-0">
+            {/* History */}
+            <div className="flex items-center">
+              <ToolButton
+                icon={Undo2}
+                label="Undo"
+                shortcut="⌘Z"
+                disabled={!canUndo}
+                onClick={onUndo}
+              />
+              <ToolButton
+                icon={Redo2}
+                label="Redo"
+                shortcut="⌘⇧Z"
+                disabled={!canRedo}
+                onClick={onRedo}
+              />
+            </div>
+
+            <ToolDivider />
+            <VisualToolbar
+              view={view}
+              activeSet={activeSet}
+              paragraphStyle={paragraphStyle}
+              listKind={listKind}
+              projectId={projectId}
+              projectFilePaths={projectFilePaths}
+              onUploadImage={onUploadImage}
+              foldInserts={level >= 2}
+              foldLists={level >= 3}
+              compactStyle={level >= 4}
             />
-            <ToolButton
-              icon={Redo2}
-              label="Redo"
-              shortcut="⌘⇧Z"
-              disabled={!canRedo}
-              onClick={onRedo}
-            />
+            <ToolDivider />
+            <SnippetMenu onInsert={onInsert} compact={compact} />
           </div>
 
-          {inlineGroups.map((group) => (
-            <Fragment key={group.id}>
-              <ToolDivider />
-              <ToolGroupView group={group} onInsert={onInsert} activeSet={activeSet} />
-            </Fragment>
-          ))}
-
-          {foldedGroups.length > 0 && (
-            <>
-              <ToolDivider />
-              <MoreMenu groups={foldedGroups} onInsert={onInsert} />
-            </>
-          )}
-
-          {onOpenPalette && (
-            <button
-              type="button"
-              onClick={onOpenPalette}
-              aria-label="Search commands"
-              title={tooltipsEnabled ? "Search commands and symbols (⌘K)" : undefined}
-              className="ml-auto flex items-center gap-1.5 px-2 py-1 rounded-md border border-border/60 text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors shrink-0 cursor-pointer"
-            >
-              <Search className="size-3.5" />
-              <Kbd className="text-[10px]">⌘K</Kbd>
-            </button>
+          {onToggleVisualMode && (
+            <div ref={switchRef} className="ml-auto flex items-center shrink-0">
+              <ViewModeSwitch
+                visual={Boolean(visualModeEnabled && isTexFile)}
+                disabled={!isTexFile}
+                compact={compact}
+                onToggle={onToggleVisualMode}
+              />
+            </div>
           )}
         </div>
       </ToolbarContext.Provider>

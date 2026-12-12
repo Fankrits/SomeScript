@@ -2,16 +2,17 @@
   "name": "compiler",
   "version": "0.1.0",
   "private": true,
+  "license": "Apache-2.0",
   "scripts": {
     "dev": "bun --watch index.ts",
     "start": "bun index.ts"
   },
   "dependencies": {
-    "ioredis": "^6.0.0",
+    "ioredis": "^6.1.1",
     "typescript": "7.0.2",
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@types/node": "^26.6.6"
+    "@types/node": "^26.6.12"
   }
 }
