@@ -16,6 +16,7 @@ import { keymap } from "@codemirror/view";
 import { autocompletion } from "@codemirror/autocomplete";
 import { lintGutter } from "@codemirror/lint";
 import { wrapInsert } from "@/lib/latex-insert";
+import { visualLatex, type VisualLatexOptions } from "@/lib/visual-latex";
 
 // @codemirror/lint's default gutter marker is a colored SVG circle set via
 // `content: url(...)`, which behaves like a replaced image — it keeps its own
@@ -84,12 +85,14 @@ export interface EditorSettings {
   foldingEnabled: boolean;
   autocompleteEnabled: boolean;
   bracketMatchingEnabled: boolean;
+  visualModeEnabled: boolean;
 }
 
 export function useCodeMirrorExtensions(
   settings: EditorSettings,
   currentLanguage: string,
   collaboration?: CollaborationConfig,
+  visual?: VisualLatexOptions,
 ): Extension[] {
   // Hoist to locals so the memo body reads plain variables whose access shape
   // matches the dependency array exactly. Reading `collaboration?.ytext` inside
@@ -98,6 +101,9 @@ export function useCodeMirrorExtensions(
   // hand-written one and bail out of optimizing this hook entirely.
   const ytext = collaboration?.ytext;
   const awareness = collaboration?.awareness;
+  const visualModeEnabled = settings.visualModeEnabled;
+  const resolveImage = visual?.resolveImage;
+  const revealMode = visual?.revealMode ?? (settings.vimModeEnabled ? "line" : "token");
   return useMemo(() => {
     const extensions: Extension[] = [
       // The editor's look (One Dark theme + syntax highlighting, line numbers,
@@ -165,6 +171,10 @@ export function useCodeMirrorExtensions(
       );
     }
 
+    if (visualModeEnabled && currentLanguage === "latex") {
+      extensions.push(visualLatex({ resolveImage, revealMode }));
+    }
+
     return extensions;
   }, [
     settings.tooltipsEnabled,
@@ -172,6 +182,9 @@ export function useCodeMirrorExtensions(
     settings.foldingEnabled,
     settings.bracketMatchingEnabled,
     settings.autocompleteEnabled,
+    visualModeEnabled,
+    resolveImage,
+    revealMode,
     currentLanguage,
     ytext,
     awareness,

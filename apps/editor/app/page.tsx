@@ -152,6 +152,12 @@ const LayoutIconRight = ({ active }: { active: boolean }) => (
 import CodeMirror, { EditorView, type ViewUpdate } from "@uiw/react-codemirror";
 import { undo, redo, undoDepth, redoDepth, selectAll } from "@codemirror/commands";
 import { wrapInsert, activeFormats } from "@/lib/latex-insert";
+import {
+  getListKind,
+  getParagraphStyle,
+  type ListKind,
+  type ParagraphStyle,
+} from "@/lib/visual-latex/commands";
 import { getLatexOutline } from "@/lib/latex-outline";
 import { OutlinePanel } from "@/components/editor/outline-panel";
 import { EditorToolbar } from "@/components/editor/editor-toolbar";
@@ -171,6 +177,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { pickDetectedMainFile } from "@/lib/main-file";
+import { resolveImageUrl } from "@/lib/visual-image-resolver";
 import {
   fetchThreadIndex,
   saveThreadIndex,
@@ -300,7 +307,7 @@ const SIDEBAR_TABS = [
 ] as const;
 
 function getLanguageFromPath(filePath: string): string {
-  const ext = filePath.split(".").pop();
+  const ext = filePath.split(".").pop()?.toLowerCase();
   switch (ext) {
     case "ts":
     case "tsx":
@@ -533,6 +540,7 @@ const Example = () => {
     foldingEnabled: boolean;
     autocompleteEnabled: boolean;
     bracketMatchingEnabled: boolean;
+    visualModeEnabled: boolean;
     autoCompileEnabled: boolean;
   }>({
     mainFilePath: "main.tex",
@@ -542,6 +550,7 @@ const Example = () => {
     foldingEnabled: true,
     autocompleteEnabled: true,
     bracketMatchingEnabled: true,
+    visualModeEnabled: false,
     autoCompileEnabled: true,
   });
 
@@ -647,10 +656,44 @@ const Example = () => {
     if (collabEnabled && selectedPath) collab.setActiveFile(selectedPath);
   }, [collabEnabled, selectedPath, collab]);
 
-  const extensions = useCodeMirrorExtensions(settings, currentLanguage, {
-    ytext: boundYText,
-    awareness: contentBound ? collab.provider?.awareness : undefined,
-  });
+  const isTexFile = selectedPath.toLowerCase().endsWith(".tex");
+  const projectFilePaths = useMemo(() => {
+    const out: string[] = [];
+    const walk = (nodes: FileNode[]) => {
+      for (const n of nodes) {
+        if (n.isDir) walk(n.children ?? []);
+        else out.push(n.path);
+      }
+    };
+    walk(fileTree);
+    return out;
+  }, [fileTree]);
+  // Stable identity on purpose: a new function would rebuild every extension,
+  // yCollab included (new UndoManager = lost undo history), and refreshWorkspace
+  // replaces fileTree after every save/compile. The visual plugin calls this on
+  // each decoration rebuild, so it picks up the latest tree from the ref.
+  const imageCtxRef = useRef({ selectedPath, projectFilePaths, projectId, mainFilePath: "" });
+  useEffect(() => {
+    imageCtxRef.current = {
+      selectedPath,
+      projectFilePaths,
+      projectId,
+      mainFilePath: settings.mainFilePath,
+    };
+  }, [selectedPath, projectFilePaths, projectId, settings.mainFilePath]);
+  const resolveImage = useCallback((src: string) => {
+    const { selectedPath: doc, projectFilePaths: files, ...opts } = imageCtxRef.current;
+    return resolveImageUrl(src, doc, files, opts);
+  }, []);
+  const extensions = useCodeMirrorExtensions(
+    settings,
+    currentLanguage,
+    {
+      ytext: boundYText,
+      awareness: contentBound ? collab.provider?.awareness : undefined,
+    },
+    { resolveImage },
+  );
 
   useEffect(() => {
     if (pendingLineJump && selectedPath === pendingLineJump.path && editorViewRef.current) {
@@ -739,6 +782,7 @@ const Example = () => {
         foldingEnabled: prefs.foldingEnabled,
         autocompleteEnabled: prefs.autocompleteEnabled,
         bracketMatchingEnabled: prefs.bracketMatchingEnabled,
+        visualModeEnabled: prefs.visualModeEnabled,
         autoCompileEnabled: prefs.autoCompileEnabled,
       }));
       setInitialPrefs(prefs);
@@ -827,6 +871,7 @@ const Example = () => {
           foldingEnabled: newSettings.foldingEnabled,
           autocompleteEnabled: newSettings.autocompleteEnabled,
           bracketMatchingEnabled: newSettings.bracketMatchingEnabled,
+          visualModeEnabled: newSettings.visualModeEnabled,
           autoCompileEnabled: newSettings.autoCompileEnabled,
         });
       }
@@ -850,6 +895,10 @@ const Example = () => {
     },
     [projectId, collab],
   );
+
+  const handleToggleVisualMode = useCallback(() => {
+    saveSettings({ ...settings, visualModeEnabled: !settings.visualModeEnabled });
+  }, [settings, saveSettings]);
 
   // Recursively collect all .tex files in project
   const getTexFiles = useCallback((nodes: FileNode[]): string[] => {
@@ -1048,6 +1097,8 @@ const Example = () => {
   // Comma-joined formats the caret sits inside (e.g. "bold,math"); a stable string
   // so React skips re-rendering the toolbar when the format context is unchanged.
   const [activeFormatKey, setActiveFormatKey] = useState<string>("");
+  const [paragraphStyle, setParagraphStyle] = useState<ParagraphStyle>("normal");
+  const [listKind, setListKind] = useState<ListKind | null>(null);
 
   const handleUpdate = useCallback(
     (update: ViewUpdate) => {
@@ -1057,6 +1108,8 @@ const Example = () => {
           setCanUndo(undoDepth(view.state) > 0);
           setCanRedo(redoDepth(view.state) > 0);
           setActiveFormatKey(activeFormats(view.state));
+          setParagraphStyle(getParagraphStyle(view.state));
+          setListKind(getListKind(view.state));
           // Publish our live caret into awareness so peers can jump to it.
           if (contentBound) {
             const { anchor, head } = view.state.selection.main;
@@ -1906,8 +1959,8 @@ const Example = () => {
   );
 
   const handleUploadFiles = useCallback(
-    async (files: FileList, targetDir: string) => {
-      if (isUploading) return;
+    async (files: FileList, targetDir: string): Promise<string[]> => {
+      if (isUploading) return [];
       setIsUploading(true);
 
       const formData = new FormData();
@@ -1921,17 +1974,25 @@ const Example = () => {
         if (data.success) {
           collab.notifyFileTreeChanged();
           void refreshWorkspace();
+          return Array.isArray(data.saved) ? (data.saved as string[]) : [];
         } else {
           toast.error(data.error || "Failed to upload files");
+          return [];
         }
       } catch (err) {
         console.error("Failed to upload files", err);
         toast.error("Failed to upload files");
+        return [];
       } finally {
         setIsUploading(false);
       }
     },
     [projectId, refreshWorkspace, isUploading, collab],
+  );
+
+  const handleUploadImage = useCallback(
+    (files: FileList) => handleUploadFiles(files, ""),
+    [handleUploadFiles],
   );
 
   // Autosave useEffect with debounce
@@ -2487,6 +2548,15 @@ const Example = () => {
           tooltipsEnabled={true}
           active={activeFormatKey}
           onOpenPalette={() => setPaletteOpen(true)}
+          visualModeEnabled={settings.visualModeEnabled}
+          isTexFile={isTexFile}
+          onToggleVisualMode={handleToggleVisualMode}
+          view={editorView}
+          paragraphStyle={paragraphStyle}
+          listKind={listKind}
+          projectId={projectId}
+          projectFilePaths={projectFilePaths}
+          onUploadImage={handleUploadImage}
           collaborators={collab.collaborators}
         />
       )}
@@ -2541,6 +2611,9 @@ const Example = () => {
                     // eslint-disable-next-line react-hooks/immutability -- storing the imperative CodeMirror EditorView handle in a ref
                     editorViewRef.current = view;
                     setEditorView(view);
+                    setActiveFormatKey(activeFormats(view.state));
+                    setParagraphStyle(getParagraphStyle(view.state));
+                    setListKind(getListKind(view.state));
                   }}
                   onUpdate={handleUpdate}
                   className="absolute inset-0 w-full h-full text-sm font-mono border-none focus:outline-none"
@@ -2870,6 +2943,15 @@ const Example = () => {
         open={paletteOpen}
         onOpenChange={setPaletteOpen}
         onInsert={handleInsertText}
+        visualModeEnabled={settings.visualModeEnabled}
+        isTexFile={isTexFile}
+        onToggleVisualMode={handleToggleVisualMode}
+        view={editorView}
+        paragraphStyle={paragraphStyle}
+        listKind={listKind}
+        projectId={projectId}
+        projectFilePaths={projectFilePaths}
+        onUploadImage={handleUploadImage}
       />
 
       {/* Main body wrapper */}
@@ -3407,6 +3489,32 @@ const Example = () => {
                   checked={settings.autoCompileEnabled}
                   onChange={(e) =>
                     saveSettings({ ...settings, autoCompileEnabled: e.target.checked })
+                  }
+                  className="mt-0.5 size-4 rounded border-border text-primary focus:ring-primary cursor-pointer"
+                />
+              </div>
+
+              <hr className="border-border/60" />
+
+              <div className="flex items-start justify-between gap-3">
+                <div className="space-y-0.5">
+                  <label
+                    htmlFor="visual-mode-toggle"
+                    className="text-xs font-semibold text-muted-foreground"
+                  >
+                    Visual Mode
+                  </label>
+                  <div className="text-[11px] text-muted-foreground leading-relaxed">
+                    Render headings, math, formatting, and images inline in .tex files without
+                    modifying your source.
+                  </div>
+                </div>
+                <input
+                  id="visual-mode-toggle"
+                  type="checkbox"
+                  checked={settings.visualModeEnabled}
+                  onChange={(e) =>
+                    saveSettings({ ...settings, visualModeEnabled: e.target.checked })
                   }
                   className="mt-0.5 size-4 rounded border-border text-primary focus:ring-primary cursor-pointer"
                 />

@@ -1,3 +1,4 @@
+import type { InlineFormat, ListKind, ParagraphStyle } from "@/lib/visual-latex/commands";
 import {
   ALargeSmall,
   AlignCenter,
@@ -12,6 +13,7 @@ import {
   Code,
   Divide,
   Equal,
+  Eye,
   FileImage,
   FileText,
   GraduationCap,
@@ -70,6 +72,118 @@ export interface ToolGroup {
   /** When set, the trigger shows this text (e.g. "Insert") instead of caret-only. */
   menuTriggerLabel?: string;
   menuTriggerIcon?: LucideIcon;
+}
+
+export interface EditorActionItem {
+  id: string;
+  icon: LucideIcon;
+  label: string;
+  shortLabel?: string;
+  shortcut?: string;
+  keywords?: string;
+}
+
+export const VISUAL_MODE_ACTION: EditorActionItem = {
+  id: "visual-mode",
+  icon: Eye,
+  label: "Visual mode",
+  shortLabel: "Visual",
+  keywords: "visual preview wysiwyg render inline mode",
+};
+
+export interface VisualParagraphStyleItem {
+  style: ParagraphStyle;
+  label: string;
+  icon: LucideIcon;
+  keywords: string;
+}
+
+export const VISUAL_PARAGRAPH_STYLES: VisualParagraphStyleItem[] = [
+  { style: "normal", label: "Normal text", icon: Pilcrow, keywords: "paragraph body normal text" },
+  { style: "section", label: "Heading 1", icon: Heading1, keywords: "section h1 heading 1" },
+  {
+    style: "subsection",
+    label: "Heading 2",
+    icon: Heading2,
+    keywords: "subsection h2 heading 2",
+  },
+  {
+    style: "subsubsection",
+    label: "Heading 3",
+    icon: Heading3,
+    keywords: "subsubsection h3 heading 3",
+  },
+];
+
+export interface VisualFormatItem {
+  format: InlineFormat;
+  label: string;
+  icon: LucideIcon;
+  shortcut: string;
+}
+
+export const VISUAL_INLINE_FORMATS: VisualFormatItem[] = [
+  { format: "bold", label: "Bold", icon: Bold, shortcut: "⌘B" },
+  { format: "italic", label: "Italic", icon: Italic, shortcut: "⌘I" },
+  { format: "underline", label: "Underline", icon: Underline, shortcut: "⌘U" },
+];
+
+export interface VisualListItem {
+  kind: ListKind;
+  label: string;
+  icon: LucideIcon;
+  keywords: string;
+}
+
+export const VISUAL_LIST_KINDS: VisualListItem[] = [
+  {
+    kind: "itemize",
+    label: "Bulleted list",
+    icon: List,
+    keywords: "bullet itemize unordered list",
+  },
+  {
+    kind: "enumerate",
+    label: "Numbered list",
+    icon: ListOrdered,
+    keywords: "numbered enumerate ordered list",
+  },
+];
+
+export interface VisualEquationOption {
+  display: boolean;
+  label: string;
+  icon: LucideIcon;
+  shortcut: string;
+  keywords: string;
+}
+
+export const VISUAL_EQUATION_OPTIONS: VisualEquationOption[] = [
+  {
+    display: false,
+    label: "Inline equation",
+    icon: Sigma,
+    shortcut: "⌘M",
+    keywords: "inline math equation dollar",
+  },
+  {
+    display: true,
+    label: "Display equation",
+    icon: SquareFunction,
+    shortcut: "⌘⇧M",
+    keywords: "display block math equation",
+  },
+];
+
+export const VISUAL_IMAGE_EXTENSIONS = [".png", ".jpg", ".jpeg", ".pdf", ".svg", ".eps"] as const;
+
+export function collectProjectImages(paths: readonly string[]): string[] {
+  return paths
+    .filter((p) => {
+      const lower = p.toLowerCase();
+      return VISUAL_IMAGE_EXTENSIONS.some((ext) => lower.endsWith(ext));
+    })
+    .toSorted();
 }
 
 // Ordered left→right by how often LaTeX authors reach for them. Primary actions

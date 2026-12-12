@@ -242,6 +242,7 @@ pub fn sanitize_prefs(input: Option<&Value>) -> Value {
         "foldingEnabled": flag("foldingEnabled", true),
         "autocompleteEnabled": flag("autocompleteEnabled", true),
         "bracketMatchingEnabled": flag("bracketMatchingEnabled", true),
+        "visualModeEnabled": flag("visualModeEnabled", false),
         "autoCompileEnabled": flag("autoCompileEnabled", true),
         "lastOpenFile": last_open,
     })
@@ -351,11 +352,15 @@ mod tests {
         let p = sanitize_prefs(None);
         assert_eq!(p["tooltipsEnabled"], true);
         assert_eq!(p["vimModeEnabled"], false);
+        assert_eq!(p["visualModeEnabled"], false);
         assert_eq!(p["lastOpenFile"], Value::Null);
         let p = sanitize_prefs(Some(
-            &json!({ "vimModeEnabled": "yes", "lastOpenFile": "a.tex" }),
+            &json!({ "vimModeEnabled": "yes", "visualModeEnabled": "yes", "lastOpenFile": "a.tex" }),
         ));
         assert_eq!(p["vimModeEnabled"], false); // wrong type -> default
+        assert_eq!(p["visualModeEnabled"], false); // wrong type -> default
         assert_eq!(p["lastOpenFile"], "a.tex");
+        let p = sanitize_prefs(Some(&json!({ "visualModeEnabled": true })));
+        assert_eq!(p["visualModeEnabled"], true);
     }
 }
