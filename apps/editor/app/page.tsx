@@ -2955,7 +2955,7 @@ const Example = () => {
           </div>
           <button
             onClick={() => setIsSettingsOpen(true)}
-            className="p-1.5 rounded-md border hover:bg-muted cursor-pointer transition-colors text-muted-foreground hover:text-foreground shrink-0"
+            className="flex size-[36px] items-center justify-center rounded-md border hover:bg-muted cursor-pointer transition-colors text-muted-foreground hover:text-foreground shrink-0"
             title="Project Settings"
             aria-label="Project Settings"
           >
