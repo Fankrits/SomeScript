@@ -71,7 +71,11 @@ export interface VisualToolbarProps {
   projectId: string;
   projectFilePaths: readonly string[];
   onUploadImage?: (files: FileList) => Promise<string[]>;
-  compact?: boolean;
+  /** Responsive tiers, set by the parent from its own width: fold groups into "More". */
+  foldLists?: boolean;
+  foldInserts?: boolean;
+  /** Paragraph-style trigger shows only its icon. */
+  compactStyle?: boolean;
 }
 
 /**
@@ -87,7 +91,9 @@ export const VisualToolbar = memo(
     projectId,
     projectFilePaths,
     onUploadImage,
-    compact = false,
+    foldLists = false,
+    foldInserts = false,
+    compactStyle = false,
   }: VisualToolbarProps) => {
     const { tooltipsEnabled } = useContext(ToolbarContext);
     const [openPicker, setOpenPicker] = useState<OpenPicker>(null);
@@ -137,7 +143,7 @@ export const VisualToolbar = memo(
         )}
       >
         <StyleIcon className="size-3.5 shrink-0" />
-        <span className="truncate max-w-[92px]">{activeStyle.label}</span>
+        {!compactStyle && <span className="truncate max-w-[92px]">{activeStyle.label}</span>}
         <ChevronDown className="size-3 opacity-60 shrink-0" />
       </button>
     );
@@ -160,7 +166,7 @@ export const VisualToolbar = memo(
     );
 
     return (
-      <div className="flex items-center gap-0.5 min-w-0">
+      <div className="flex items-center gap-0.5 shrink-0">
         {/* Paragraph style dropdown */}
         <DropdownMenu>
           {tooltipsEnabled ? (
@@ -222,7 +228,7 @@ export const VisualToolbar = memo(
           ))}
         </div>
 
-        {!compact ? (
+        {!foldLists && (
           <>
             <ToolDivider />
 
@@ -243,7 +249,11 @@ export const VisualToolbar = memo(
                 />
               ))}
             </div>
+          </>
+        )}
 
+        {!foldInserts && (
+          <>
             <ToolDivider />
 
             {/* Insert group: Image, Table, Equation, Citation, Cross-reference */}
@@ -383,7 +393,9 @@ export const VisualToolbar = memo(
               </Popover>
             </div>
           </>
-        ) : (
+        )}
+
+        {(foldLists || foldInserts) && (
           <>
             <ToolDivider />
             <Popover
@@ -404,7 +416,7 @@ export const VisualToolbar = memo(
                 {moreView === "menu" && (
                   <Command>
                     <CommandList className="max-h-80">
-                      <CommandGroup heading="Lists">
+                      {foldLists && (<CommandGroup heading="Lists">
                         {VISUAL_LIST_KINDS.map((item) => {
                           const Icon = item.icon;
                           const isActive = listKind === item.kind;
@@ -424,8 +436,8 @@ export const VisualToolbar = memo(
                             </CommandItem>
                           );
                         })}
-                      </CommandGroup>
-                      <CommandGroup heading="Insert">
+                      </CommandGroup>)}
+                      {foldInserts && (<CommandGroup heading="Insert">
                         <CommandItem value="Insert image" onSelect={() => setMoreView("image")}>
                           <ImageIcon className="size-3.5" />
                           <span>Image…</span>
@@ -469,7 +481,7 @@ export const VisualToolbar = memo(
                           <ArrowUpRight className="size-3.5" />
                           <span>Cross-reference…</span>
                         </CommandItem>
-                      </CommandGroup>
+                      </CommandGroup>)}
                     </CommandList>
                   </Command>
                 )}

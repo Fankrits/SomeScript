@@ -2547,7 +2547,6 @@ const Example = () => {
           canRedo={canRedo}
           tooltipsEnabled={true}
           active={activeFormatKey}
-          onOpenPalette={() => setPaletteOpen(true)}
           visualModeEnabled={settings.visualModeEnabled}
           isTexFile={isTexFile}
           onToggleVisualMode={handleToggleVisualMode}
@@ -2736,7 +2735,7 @@ const Example = () => {
   return (
     <div className="relative flex flex-col h-screen w-screen bg-background overflow-hidden">
       {/* Top Header */}
-      <header className="flex items-center justify-between gap-2 border-b px-2 sm:px-4 h-14 bg-background z-30">
+      <header className="flex items-center justify-between gap-2 border-b px-2 sm:px-4 h-14 bg-background z-30 xl:grid xl:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
         <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
           <div className="flex items-center gap-2.5 shrink-0" aria-label="SomeScript Editor">
             <Image src="/icon.svg" alt="" width={28} height={28} className="size-7" priority />
@@ -2776,8 +2775,20 @@ const Example = () => {
           </nav>
         </div>
 
+        {/* Command palette trigger: centered on xl+, between the two clusters below */}
+        <button
+          type="button"
+          onClick={() => setPaletteOpen(true)}
+          aria-label="Search commands"
+          title="Search commands and symbols (⌘K)"
+          className="flex items-center gap-1.5 h-7 px-2.5 rounded-full border border-border/60 bg-muted/30 text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors shrink-0 cursor-pointer"
+        >
+          <Search className="size-3.5 shrink-0" />
+          <span className="hidden sm:inline">Search</span>
+        </button>
+
         {/* Top Header Right Controls */}
-        <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-3 shrink-0 xl:justify-self-end">
           {/* Active Collaborators Avatars in Top Header next to Compile */}
           {collab.collaborators.length > 0 && (
             <div className="flex items-center gap-1.5 pl-1 pr-2 border-r border-border/50">
