@@ -66,7 +66,7 @@ export function TerminalLogViewer({
       output={output}
       isStreaming={isStreaming}
       onClear={onClear}
-      className={cn("flex flex-col h-full overflow-hidden", className)}
+      className={cn("flex flex-col h-full overflow-hidden rounded-none border-0", className)}
     >
       <TerminalHeader className="shrink-0">
         <div className="flex items-center gap-3">
