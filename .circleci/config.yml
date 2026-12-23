@@ -1,0 +1,90 @@
+version: 2.1
+
+# Mirrors .github/workflows/ci.yml (quality, tests, production build) and the JS audit gate from
+# security.yml. Not mirrored: Docker image builds, Rust/desktop jobs, actionlint, secret scanning
+# (those stay on GitHub Actions). Keep the Bun version in sync with "packageManager" in package.json.
+
+executors:
+  js:
+    docker:
+      - image: cimg/node:24.12
+    resource_class: large
+    environment:
+      BUN_VERSION: 1.5.0
+
+commands:
+  setup-js:
+    steps:
+      - checkout
+      - run:
+          name: Install Bun
+          command: |
+            curl -fsSL https://bun.sh/install | bash -s "bun-v${BUN_VERSION}"
+            echo 'export BUN_INSTALL="$HOME/.bun"; export PATH="$BUN_INSTALL/bin:$PATH"' >> "$BASH_ENV"
+      - restore_cache:
+          keys:
+            - bun-v1-{{ checksum "bun.lock" }}
+            - bun-v1-
+      - run: bun install --frozen-lockfile
+      - save_cache:
+          key: bun-v1-{{ checksum "bun.lock" }}
+          paths: [~/.bun/install/cache]
+
+jobs:
+  quality:
+    executor: js
+    steps:
+      - setup-js
+      - run: bun run lint
+      - run: bun run format:check
+      - run:
+          name: Format and lint CI scripts
+          command: |
+            apps/tauri/node_modules/.bin/oxfmt --check .github/scripts
+            apps/tauri/node_modules/.bin/oxlint .github/scripts
+      - run:
+          name: Type-check every app
+          command: |
+            for app in editor web tauri collaboration; do (cd apps/$app && bun x tsc --noEmit); done
+
+  test:
+    executor: js
+    steps:
+      - setup-js
+      - run:
+          name: Unit tests
+          command: |
+            for app in web editor compiler collaboration tauri; do (cd apps/$app && bun test); done
+            bun test ./.github/scripts/audit-gate.test.ts
+
+  audit:
+    executor: js
+    steps:
+      - setup-js
+      - run: bun .github/scripts/audit-gate.mjs
+
+  build:
+    executor: js
+    environment:
+      # Placeholders so `next build` can run without secrets; none is a credential.
+      CLERK_SECRET_KEY: sk_test_ci_placeholder
+      CLERK_WEBHOOK_SECRET: whsec_ci_placeholder
+      DATABASE_URL: postgresql://postgres:password@localhost:5432/ci
+      STRIPE_SECRET_KEY: sk_test_ci_placeholder
+      STRIPE_WEBHOOK_SECRET: whsec_ci_placeholder
+      STRIPE_PRICE_PRO: price_ci
+      STRIPE_PRICE_PRO_ANNUAL: price_ci
+      STRIPE_PRICE_TEAM: price_ci
+      STRIPE_PRICE_TEAM_ANNUAL: price_ci
+      EDITOR_URL: http://localhost:3002
+      AI_GATEWAY_API_KEY: ci_placeholder
+    steps:
+      - setup-js
+      - run:
+          name: Placeholder Clerk publishable key
+          command: echo "export NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=pk_test_$(printf 'ci-placeholder.clerk.accounts.dev$' | base64)" >> "$BASH_ENV"
+      - run: bun run build
+
+workflows:
+  ci:
+    jobs: [quality, test, audit, build]
