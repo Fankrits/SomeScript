@@ -119,6 +119,14 @@ export async function typeInEditor(page: Page, text: string) {
 export const sidebarTab = (page: Page, name: "Files" | "Agent" | "Search" | "Tasks" | "Settings") =>
   page.getByRole("tab", { name, exact: true });
 
+/** Opens the Project Settings dialog (the header gear) and returns it. */
+export async function openSettings(page: Page) {
+  await page.getByRole("button", { name: "Project Settings", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Project Settings" });
+  await dialog.waitFor();
+  return dialog;
+}
+
 export async function openChat(page: Page) {
   await sidebarTab(page, "Agent").click();
   await page.getByTestId("chat-thread").waitFor();
