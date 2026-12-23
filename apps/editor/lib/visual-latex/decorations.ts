@@ -997,11 +997,9 @@ export function collectVisualState(
         }
 
         if (name === "Centering") {
-          const line = state.doc.lineAt(nodeRef.from);
           const after = state.sliceDoc(nodeRef.to, nodeRef.to + 1);
           const inlineTo = after === " " ? nodeRef.to + 1 : nodeRef.to;
           hideLineOrInline(nodeRef.from, nodeRef.to, inlineTo, "centering");
-          void line;
           return false;
         }
 

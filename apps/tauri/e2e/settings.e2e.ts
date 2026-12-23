@@ -9,6 +9,8 @@ test("the dashboard has a Settings button that opens the app-wide settings", asy
   page,
   api,
 }) => {
+  // Referencing the fixture is what starts the server.
+  // oxlint-disable-next-line typescript/no-meaningless-void-operator
   void api;
   await page.goto("/dashboard");
   await page.getByTestId("open-settings").click();

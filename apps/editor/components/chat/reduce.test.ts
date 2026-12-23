@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { applyEvent, latestTodos, sanitizeMessages, settle, titleFrom } from "./reduce";
-import type { AssistantMessage, AssistantPart, ChatEvent, ChatMessage } from "./types";
+import type { AssistantMessage, AssistantPart } from "./types";
 
 const blank = (id = "1"): AssistantMessage => ({
   id,

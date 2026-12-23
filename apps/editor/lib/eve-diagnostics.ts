@@ -133,9 +133,6 @@ export function logEveError(kind: string, data?: unknown) {
   record("error", kind, data);
 }
 
-/** Failure events all share `{ code, message, details? }`. */
-type FailureData = { code?: string; message?: string; details?: unknown };
-
 /** Longest string kept verbatim before it is replaced by a length. */
 const MAX_STRING = 120;
 

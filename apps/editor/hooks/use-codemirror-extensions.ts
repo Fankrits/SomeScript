@@ -148,7 +148,7 @@ export function useCodeMirrorExtensions(
 
     if (settings.foldingEnabled) {
       extensions.push(foldGutter());
-      extensions.push(keymap.of(foldKeymap as any));
+      extensions.push(keymap.of(foldKeymap));
     }
 
     if (settings.bracketMatchingEnabled) {

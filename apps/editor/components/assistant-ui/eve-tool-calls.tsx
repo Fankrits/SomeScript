@@ -395,7 +395,7 @@ type CompileOutput = {
 };
 
 function CompileCard({ args, result, status, kind }: EveCardProps & { kind: "compile" | "log" }) {
-  const out = (result ?? undefined) as CompileOutput | undefined;
+  const out: CompileOutput | undefined = result ?? undefined;
   const path = (args?.input as { path?: string } | undefined)?.path || out?.path || "";
   const errorCount = out?.errors?.length ?? 0;
 

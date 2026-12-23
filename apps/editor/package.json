@@ -20,6 +20,7 @@
     "@assistant-ui/react-markdown": "^0.14.29",
     "@aws-sdk/client-s3": "catalog:",
     "@base-ui/react": "catalog:",
+    "@clerk/backend": "^3.41.0",
     "@clerk/nextjs": "catalog:",
     "@codemirror/autocomplete": "^6.20.4",
     "@codemirror/commands": "^6.11.2",
