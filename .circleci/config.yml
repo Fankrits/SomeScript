@@ -54,7 +54,9 @@ jobs:
       - run:
           name: Unit tests
           command: |
-            for app in web editor compiler collaboration tauri; do (cd apps/$app && bun test); done
+            for app in web editor compiler collaboration; do (cd apps/$app && bun test); done
+            # The desktop drift guard scans the built frontend bundle, so build it first.
+            (cd apps/tauri && bun run web:build && bun test)
             bun test ./.github/scripts/audit-gate.test.ts
 
   audit:
