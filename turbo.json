@@ -25,6 +25,7 @@
       "persistent": true
     },
     "lint": {},
+    "typecheck": {},
     "format": {
       "cache": false
     },

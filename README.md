@@ -10,7 +10,7 @@
 [![Platforms](https://img.shields.io/badge/desktop-macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-0f4c5c?style=flat-square)](#-install-the-desktop-app)
 [![Built with Tauri](https://img.shields.io/badge/built%20with-Tauri%20v2-0f4c5c?style=flat-square)](https://tauri.app/)
 [![Next.js 16](https://img.shields.io/badge/Next.js-16-0f4c5c?style=flat-square)](https://nextjs.org/)
-[![Bun](https://img.shields.io/badge/Bun-1.4.5-0f4c5c?style=flat-square)](https://bun.sh/)
+[![Bun](https://img.shields.io/badge/Bun-1.5.0-0f4c5c?style=flat-square)](https://bun.sh/)
 
 [Install](#-install-the-desktop-app) · [Features](#-features) · [Architecture](#-architecture) · [Develop](#-development) · [Docs](#-documentation) · [License](#-license)
 
@@ -146,7 +146,7 @@ flowchart LR
 <details>
 <summary><b>Tech stack</b></summary>
 
-- **Runtime and tooling**: [Bun](https://bun.sh/) 1.4.5, Node 26, [Turborepo](https://turbo.build/)
+- **Runtime and tooling**: [Bun](https://bun.sh/) 1.5.0, Node 26, [Turborepo](https://turbo.build/)
 - **Desktop**: [Tauri v2](https://tauri.app/), Rust ([axum](https://github.com/tokio-rs/axum))
 - **Frontend**: [Next.js 16](https://nextjs.org/) (App Router), [React 19](https://react.dev/), [Nuxt](https://nuxt.com/)
 - **LaTeX**: [Tectonic](https://tectonic-typesetting.github.io/), [SyncTeX](https://github.com/jlaurens/synctex)
@@ -167,7 +167,7 @@ cd SomeScript
 bun install
 ```
 
-**Prerequisites:** [Bun](https://bun.sh/) `1.4.5`. For the cloud apps, Docker and Docker Compose. For the desktop app, a stable [Rust](https://rustup.rs/) toolchain and the [Tauri system dependencies](https://v2.tauri.app/start/prerequisites/) for your OS.
+**Prerequisites:** [Bun](https://bun.sh/) `1.5.0`. For the cloud apps, Docker and Docker Compose. For the desktop app, a stable [Rust](https://rustup.rs/) toolchain and the [Tauri system dependencies](https://v2.tauri.app/start/prerequisites/) for your OS.
 
 ### Desktop app
 
