@@ -148,7 +148,10 @@ export function useCodeMirrorExtensions(
 
     if (settings.foldingEnabled) {
       extensions.push(foldGutter());
-      extensions.push(keymap.of(foldKeymap));
+      // The cast is needed on installs that resolve two copies of @codemirror/view (Vercel's does):
+      // @codemirror/language's KeyBinding then differs from ours and tsc rejects it.
+      // oxlint-disable-next-line typescript/no-unnecessary-type-assertion
+      extensions.push(keymap.of(foldKeymap as any));
     }
 
     if (settings.bracketMatchingEnabled) {
