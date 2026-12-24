@@ -27,7 +27,7 @@ RUN git clone --depth 1 https://github.com/jlaurens/synctex /tmp/synctex \
     && rm -rf /tmp/synctex
 
 # Stage 2: Final runtime image
-FROM --platform=linux/amd64 oven/bun:1-slim
+FROM --platform=linux/amd64 oven/bun:1.5-slim
 
 # Install system dependencies needed for Tectonic and downloading
 RUN apt-get update && apt-get install -y \

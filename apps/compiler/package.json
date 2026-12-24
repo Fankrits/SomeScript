@@ -8,8 +8,7 @@
     "start": "bun index.ts"
   },
   "dependencies": {
-    "ioredis": "^6.1.1",
-    "typescript": "7.0.2",
+    "ioredis": "^6.2.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {

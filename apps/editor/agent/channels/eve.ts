@@ -1,3 +1,4 @@
+import { verifyToken } from "@clerk/backend";
 import { eveChannel } from "eve/channels/eve";
 import { UnauthenticatedError, type AuthFn } from "eve/channels/auth";
 
@@ -31,11 +32,9 @@ function clerkAuth(): AuthFn {
     const token = request.headers.get("authorization")?.match(/^Bearer\s+(.+)$/i)?.[1];
     if (!token) return null;
 
-    // Lazy import: @clerk/nextjs ships ESM with extensionless imports Node's
-    // resolver rejects, and eve bundles this module into its own runtime, so a
-    // top-level clerk import crashes it at load. Same reasoning as lib/authz.ts.
-    const { verifyToken } = await import("@clerk/nextjs/server");
-
+    // verifyToken comes from @clerk/backend, not @clerk/nextjs/server: the latter re-exports Next's
+    // middleware, whose ESM has extensionless imports that Node's resolver rejects, and eve 1.25 runs
+    // this module in plain Node ESM (older eve bundled it, which hid the problem).
     let claims: Awaited<ReturnType<typeof verifyToken>>;
     try {
       claims = await verifyToken(token, { secretKey });

@@ -9,7 +9,7 @@ test.describe("visual toolbar", () => {
     );
     await openEditor(page, project);
 
-    await page.getByRole("button", { name: "Visual mode", exact: true }).click();
+    await page.getByRole("radio", { name: "Visual", exact: true }).click();
     await expect(page.getByRole("button", { name: "Paragraph style" })).toBeVisible();
 
     await page.locator(".cm-content").getByText("Hello world").click();

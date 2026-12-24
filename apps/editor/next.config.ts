@@ -54,6 +54,10 @@ export default withSentryConfig(withEve(nextConfig), {
   // For all available options, see:
   // https://docs.sentry.io/platforms/javascript/guides/nextjs/manual-setup/
 
+  // Source maps are only useful once uploaded, which needs the auth token. Without it (CI, previews,
+  // local builds) skipping them cuts ~10s from every build.
+  sourcemaps: { disable: !process.env.SENTRY_AUTH_TOKEN },
+
   // Upload a larger set of source maps for prettier stack traces (increases build time)
   widenClientFileUpload: true,
 

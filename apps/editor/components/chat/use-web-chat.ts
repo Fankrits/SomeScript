@@ -339,10 +339,10 @@ export function useWebChat(opts: {
             },
             status: part.status === "open" ? "running" : "done",
             result: part.outcome
-              ? ({
+              ? {
                   ok: part.outcome === "accepted",
                   outcome: part.outcome,
-                } as ToolResult)
+                }
               : undefined,
           };
         }

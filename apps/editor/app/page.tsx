@@ -483,7 +483,7 @@ const Example = () => {
     nonce: number;
   } | null>(null);
   const [isCompiling, setIsCompiling] = useState<boolean>(false);
-  const [saveStatus, setSaveStatus] = useState<"saved" | "saving" | "unsaved" | "idle">("idle");
+  const [, setSaveStatus] = useState<"saved" | "saving" | "unsaved" | "idle">("idle");
   // View mode: "code" for text | "image" for images | "pdf-standalone" for PDFs opened from tree
   // | "unsupported" for binary files with no preview (set once /api/files sniffs the content)
   const [viewMode, setViewMode] = useState<"code" | "image" | "pdf-standalone" | "unsupported">(

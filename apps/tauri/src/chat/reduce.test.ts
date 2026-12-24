@@ -188,7 +188,7 @@ describe("latestTodos", () => {
   test("is null without a successful plan", () => {
     expect(latestTodos([])).toBeNull();
     expect(
-      latestTodos([{ ...todoPart("1", "x"), result: { ok: false, error: "bad" } } as ToolPart]),
+      latestTodos([{ ...todoPart("1", "x"), result: { ok: false, error: "bad" } }]),
     ).toBeNull();
   });
 });

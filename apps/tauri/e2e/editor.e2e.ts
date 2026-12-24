@@ -1,4 +1,4 @@
-import { expect, openEditor, sidebarTab, test, typeInEditor } from "./fixtures";
+import { expect, openEditor, openSettings, sidebarTab, test, typeInEditor } from "./fixtures";
 import type { Page } from "@playwright/test";
 
 // The editor's own features (apps/editor, shared with the cloud app) running on the desktop server:
@@ -214,8 +214,7 @@ test.describe("settings tab", () => {
     api,
   }) => {
     await openEditor(page, project);
-    await sidebarTab(page, "Settings").click();
-    const panel = page.locator("#sidebar-panel-settings");
+    const panel = await openSettings(page);
     for (const label of ["Code Folding", "Bracket Matching"]) {
       await panel.getByLabel(label).uncheck();
     }
@@ -231,9 +230,9 @@ test.describe("settings tab", () => {
 
     await page.reload();
     await page.locator(".cm-content").waitFor();
-    await sidebarTab(page, "Settings").click();
-    await expect(panel.getByLabel("Vim Keybindings")).toBeChecked();
-    await expect(panel.getByLabel("Code Folding")).not.toBeChecked();
+    const reopened = await openSettings(page);
+    await expect(reopened.getByLabel("Vim Keybindings")).toBeChecked();
+    await expect(reopened.getByLabel("Code Folding")).not.toBeChecked();
   });
 
   test("the main file can be chosen, and Download PDF then builds that one", async ({
@@ -247,8 +246,8 @@ test.describe("settings tab", () => {
       "\\documentclass{article}\\begin{document}Thesis\\end{document}\n",
     );
     await openEditor(page, project);
-    await sidebarTab(page, "Settings").click();
-    await page.locator("#sidebar-panel-settings").getByRole("combobox").first().click();
+    const dialog = await openSettings(page);
+    await dialog.getByRole("combobox").first().click();
     await page.getByRole("option", { name: "thesis.tex" }).click();
     await expect
       .poll(
@@ -260,6 +259,8 @@ test.describe("settings tab", () => {
           ).settings.mainFilePath,
       )
       .toBe("thesis.tex");
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
 
     // Download PDF always builds the project's main file, whatever is open.
     const compile = page.waitForRequest((r) => r.url().endsWith("/api/compile"));

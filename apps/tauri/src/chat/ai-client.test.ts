@@ -32,7 +32,7 @@ const realFetch = globalThis.fetch;
 beforeEach(() => {
   calls.length = 0;
   respond = () => ({ json: {} });
-  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+  globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const call: Call = {
       url: String(input),
       method: init?.method ?? "GET",
@@ -44,7 +44,7 @@ beforeEach(() => {
       status,
       headers: { "content-type": "application/json" },
     });
-  }) as typeof fetch;
+  };
 });
 afterEach(() => {
   globalThis.fetch = realFetch;
@@ -93,15 +93,14 @@ describe("AI settings client", () => {
   });
 
   test("startChat returns the stream, and rejects with the server's reason when there is none", async () => {
-    globalThis.fetch = (async () =>
-      new Response("{}\n", { status: 200 })) as unknown as typeof fetch;
+    globalThis.fetch = async () => new Response("{}\n", { status: 200 });
     const stream = await startChat({ projectId: "p", messages: [] }, new AbortController().signal);
     expect(stream).toBeInstanceOf(ReadableStream);
 
-    globalThis.fetch = (async () =>
+    globalThis.fetch = async () =>
       new Response(JSON.stringify({ error: "No AI provider is set up yet." }), {
         status: 400,
-      })) as unknown as typeof fetch;
+      });
     await expect(
       startChat({ projectId: "p", messages: [] }, new AbortController().signal),
     ).rejects.toThrow("No AI provider is set up yet.");
@@ -181,7 +180,7 @@ describe("activeChoice", () => {
 
   test("mirrors the server's resolve(): saved choice, else the first provider's default model", () => {
     expect(activeChoice(null)).toBeNull();
-    expect(activeChoice({ ...settings, providers: [] } as never)).toBeNull();
+    expect(activeChoice({ ...settings, providers: [] })).toBeNull();
     expect(activeChoice(settings as never)).toEqual({ name: "A", model: "a2" });
     expect(activeChoice({ ...settings, activeProviderId: "b" } as never)).toEqual({
       name: "B",

@@ -1,0 +1,148 @@
+version: 2.1
+
+# Mirrors .github/workflows/ci.yml (quality, tests, production build) and the JS audit gate from
+# security.yml, plus the Linux desktop jobs from desktop.yml. Not mirrored: macOS/Windows Rust jobs,
+# installable bundles, Docker image builds, actionlint, secret scanning (those stay on GitHub Actions). Keep the Bun version in sync with "packageManager" in package.json.
+
+executors:
+  js:
+    docker:
+      - image: cimg/node:24.12
+    resource_class: large
+    environment:
+      BUN_VERSION: 1.5.0
+
+commands:
+  setup-js:
+    steps:
+      - checkout
+      - run:
+          name: Install Bun
+          command: |
+            curl -fsSL https://bun.sh/install | bash -s "bun-v${BUN_VERSION}"
+            echo 'export BUN_INSTALL="$HOME/.bun"; export PATH="$BUN_INSTALL/bin:$PATH"' >> "$BASH_ENV"
+      - restore_cache:
+          keys:
+            - bun-v1-{{ checksum "bun.lock" }}
+            - bun-v1-
+      - run: bun install --frozen-lockfile
+      - save_cache:
+          key: bun-v1-{{ checksum "bun.lock" }}
+          paths: [~/.bun/install/cache]
+
+  desktop-deps:
+    steps:
+      - run:
+          name: Tauri build dependencies (webview, GTK, display)
+          command: |
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends \
+              libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libxdo-dev libssl-dev \
+              libayatana-appindicator3-dev patchelf file xdg-utils xvfb shellcheck
+      - run:
+          name: Rust toolchain
+          command: |
+            curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal -c rustfmt -c clippy
+            echo 'export PATH="$HOME/.cargo/bin:$PATH"' >> "$BASH_ENV"
+      - restore_cache:
+          keys:
+            - cargo-v1-{{ checksum "apps/tauri/src-tauri/Cargo.lock" }}
+            - cargo-v1-
+
+jobs:
+  quality:
+    executor: js
+    steps:
+      - setup-js
+      - run: bun run lint
+      - run: bun run format:check
+      - run:
+          name: Format and lint CI scripts
+          command: |
+            apps/tauri/node_modules/.bin/oxfmt --check .github/scripts
+            apps/tauri/node_modules/.bin/oxlint .github/scripts
+      - run:
+          name: Type-check every app
+          command: |
+            for app in editor web tauri collaboration; do (cd apps/$app && bun x tsc --noEmit); done
+
+  test:
+    executor: js
+    steps:
+      - setup-js
+      - run:
+          name: Unit tests
+          command: |
+            for app in web editor compiler collaboration; do (cd apps/$app && bun test); done
+            # The desktop drift guard scans the built frontend bundle, so build it first.
+            (cd apps/tauri && bun run web:build && bun test)
+            bun test ./.github/scripts/audit-gate.test.ts
+
+  audit:
+    executor: js
+    steps:
+      - setup-js
+      - run: bun .github/scripts/audit-gate.mjs
+
+  build:
+    executor: js
+    environment:
+      # Placeholders so `next build` can run without secrets; none is a credential.
+      CLERK_SECRET_KEY: sk_test_ci_placeholder
+      CLERK_WEBHOOK_SECRET: whsec_ci_placeholder
+      DATABASE_URL: postgresql://postgres:password@localhost:5432/ci
+      STRIPE_SECRET_KEY: sk_test_ci_placeholder
+      STRIPE_WEBHOOK_SECRET: whsec_ci_placeholder
+      STRIPE_PRICE_PRO: price_ci
+      STRIPE_PRICE_PRO_ANNUAL: price_ci
+      STRIPE_PRICE_TEAM: price_ci
+      STRIPE_PRICE_TEAM_ANNUAL: price_ci
+      EDITOR_URL: http://localhost:3002
+      AI_GATEWAY_API_KEY: ci_placeholder
+    steps:
+      - setup-js
+      - run:
+          name: Placeholder Clerk publishable key
+          command: echo "export NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=pk_test_$(printf 'ci-placeholder.clerk.accounts.dev$' | base64)" >> "$BASH_ENV"
+      - run: bun run build
+
+  # tauri::generate_context! embeds the built frontend, so web:build comes before any cargo command.
+  desktop-rust:
+    executor: js
+    steps:
+      - setup-js
+      - desktop-deps
+      - run: cd apps/tauri && bun run typecheck && bun run lint && bun run format:check
+      - run: cd apps/tauri && bun run web:build
+      - run: cd apps/tauri && shellcheck -s sh scripts/*.sh
+      - run:
+          name: rustfmt and clippy
+          command: cd apps/tauri/src-tauri && cargo fmt --check && cargo clippy --all-targets -- -D warnings
+      - run: cd apps/tauri/src-tauri && cargo test
+      - save_cache:
+          key: cargo-v1-{{ checksum "apps/tauri/src-tauri/Cargo.lock" }}
+          paths: [~/.cargo/registry, apps/tauri/src-tauri/target]
+
+  # The real Rust server with the UI it embeds, driven in a browser with a scripted model provider
+  # and a stand-in for Tectonic (the real-Tectonic round trip stays on GitHub Actions).
+  desktop-e2e:
+    executor: js
+    steps:
+      - setup-js
+      - desktop-deps
+      - run: cd apps/tauri && bun run web:build
+      - run: cd apps/tauri/src-tauri && cargo build
+      - run: cd apps/tauri && bun x playwright install --with-deps chromium webkit
+      - run: cd apps/tauri && xvfb-run -a bun run e2e
+      - run: cd apps/tauri && xvfb-run -a bun run e2e:dev e2e/tasks.e2e.ts e2e/autocompile.e2e.ts e2e/editor.e2e.ts
+      - run: cd apps/tauri && xvfb-run -a bun run e2e:webkit
+      - save_cache:
+          key: cargo-v1-{{ checksum "apps/tauri/src-tauri/Cargo.lock" }}
+          paths: [~/.cargo/registry, apps/tauri/src-tauri/target]
+      - store_artifacts:
+          path: apps/tauri/e2e/.run/report
+          when: on_fail
+
+workflows:
+  ci:
+    jobs: [quality, test, audit, build, desktop-rust, desktop-e2e]

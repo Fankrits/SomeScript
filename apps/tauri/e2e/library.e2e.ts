@@ -105,7 +105,7 @@ test("exports a project as a ZIP and imports that ZIP as a new project", async (
 
   const imported = name("Imported");
   await page.getByRole("button", { name: "Import", exact: true }).click();
-  await page.getByLabel("ZIP file").setInputFiles(path!);
+  await page.getByLabel("ZIP file").setInputFiles(path);
   await page.getByLabel("Project name").fill(imported);
   await page.getByRole("button", { name: "Import", exact: true }).last().click();
   await expect(page).toHaveURL(/projectId=/);
@@ -127,7 +127,7 @@ test("downloads a compiled PDF of a project", async ({ page, request }) => {
   expect(file.suggestedFilename().replaceAll("_", " ")).toBe(`${project}.pdf`);
   const path = await file.path();
   expect(path).toBeTruthy();
-  expect(readFileSync(path!, "utf8").startsWith("%PDF")).toBe(true);
+  expect(readFileSync(path, "utf8").startsWith("%PDF")).toBe(true);
 });
 
 test("duplicates a project from its options menu", async ({ page, request, api }) => {

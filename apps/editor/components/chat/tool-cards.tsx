@@ -24,7 +24,6 @@ import {
   ShieldAlert,
   MessageCircleQuestion,
   CheckCircle,
-  XCircle,
   Bot,
 } from "lucide-react";
 import { toast } from "sonner";

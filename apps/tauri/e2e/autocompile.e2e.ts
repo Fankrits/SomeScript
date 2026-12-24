@@ -1,4 +1,4 @@
-import { expect, openEditor, sidebarTab, test, typeInEditor } from "./fixtures";
+import { expect, openEditor, openSettings, test, typeInEditor } from "./fixtures";
 
 // Auto-compile waits for this long after the last keystroke (apps/editor/lib/auto-compile.ts).
 const IDLE_MS = 3000;
@@ -109,23 +109,25 @@ test("turning Auto-Compile off stops it, the choice survives a reload, and turni
 }) => {
   const compiles = watchCompiles(page);
   await openEditor(page, project);
-  await sidebarTab(page, "Settings").click();
-  await page.locator("#auto-compile-toggle").uncheck();
+  const settings = await openSettings(page);
+  await settings.locator("#auto-compile-toggle").uncheck();
   await expect.poll(async () => (await api.prefs(project.id)).autoCompileEnabled).toBe(false);
+  await page.keyboard.press("Escape");
+  await expect(settings).toBeHidden();
 
-  await sidebarTab(page, "Files").click();
   await typeInEditor(page, "\nQuiet.");
   await page.waitForTimeout(IDLE_MS + 2500);
   expect(compiles).toHaveLength(0);
 
   await page.reload();
   await page.locator(".cm-content").waitFor();
-  await sidebarTab(page, "Settings").click();
-  await expect(page.locator("#auto-compile-toggle")).not.toBeChecked();
-  await page.locator("#auto-compile-toggle").check();
+  const reopened = await openSettings(page);
+  await expect(reopened.locator("#auto-compile-toggle")).not.toBeChecked();
+  await reopened.locator("#auto-compile-toggle").check();
   await expect.poll(async () => (await api.prefs(project.id)).autoCompileEnabled).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(reopened).toBeHidden();
 
-  await sidebarTab(page, "Files").click();
   await typeInEditor(page, " Loud.");
   await expect.poll(() => compiles.length, { timeout: 8000 }).toBe(1);
 });

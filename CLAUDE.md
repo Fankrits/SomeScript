@@ -68,7 +68,7 @@ This applies to every app in the monorepo, not just the compiler — e.g. LaTeX-
 
 **Type-checking and testing (REQUIRED for changes to Next.js pages/components):**
 
-- `cd apps/editor && bun x tsc --noEmit` — type-check after editing editor pages/components
+- `cd apps/editor && bun x tsc --noEmit` — type-check after editing editor pages/components (`bun run typecheck` runs Bun 1.5's built-in `bun check` instead: same errors, faster, for the quick loop; CI keeps `tsc`)
 - `cd apps/web && bun test` — run Bun tests; single file: `bun test components/hero-mockup.test.ts`
   - Note: `*.test.ts` files are excluded from `tsc` (see `apps/web/tsconfig.json`), so type-check and test separately
 

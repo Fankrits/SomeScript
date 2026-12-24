@@ -1,4 +1,4 @@
-FROM oven/bun:1-slim AS base
+FROM oven/bun:1.5-slim AS base
 WORKDIR /app
 
 # Standalone install (same pattern as apps/compiler/Dockerfile): this package.json
@@ -9,7 +9,7 @@ WORKDIR /app
 # apps/collaboration/node_modules instead, which Node/Bun's directory-walk
 # resolution from apps/editor/lib/ can never see (it only walks upward).
 COPY apps/collaboration/package.json ./package.json
-RUN bun install
+RUN bun install --production
 
 # Collaboration's own source, kept at its real repo-relative path so its
 # "../editor/lib/storage" import resolves exactly as it does outside Docker.
